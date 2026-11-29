@@ -162,8 +162,13 @@ make responses readable as well. This class has been reported against both
 the wallet RPC and the daemon.
 
 **ZMQ RPC** (`src/rpc/zmq_server.cpp`, `daemon_handler.cpp`) is on unless
-`--no-zmq`, binds `127.0.0.1` by default (non-loopback needs
-`--confirm-zmq-rpc-external-bind`), has no authentication, and is unrestricted
+`--no-zmq`, binds `127.0.0.1` by default (a non-loopback `--zmq-rpc-bind-ip`
+needs `--confirm-zmq-rpc-external-bind`, but an empty one skips that check --
+`verify_zmq_rpc_bind` in `src/daemon/daemon.cpp` does `if (bind_ip.empty()) return;`
+-- and `ZmqServer::init_rpc` in `src/rpc/zmq_server.cpp` then does `if (address.empty()) address = "*";`,
+binding all interfaces with no confirmation; nothing checks `--zmq-rpc-bind-port`
+either, which `init_rpc` appends to the endpoint unvalidated), has no
+authentication, and is unrestricted
 unless `--restricted-zmq-rpc`, which blocks `blocked_in_restricted_mode`
 (`zmq_restricted_methods.cpp`) and applies the `restricted_max_*` limits; its
 help text disclaims filtering of sensitive data. Requests are parsed by
