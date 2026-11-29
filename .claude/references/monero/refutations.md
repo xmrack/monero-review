@@ -182,6 +182,22 @@ rather than racy, which is a different (often stronger, sometimes weaker) claim
 than the one the first pass made. Name the lock, or name the two call sites that
 run concurrently.
 
+The epee connection caps are the common case. In `boosted_tcp_server`,
+`boosted_tcp_server<t_protocol_handler>::handle_accept` hands a new socket to
+`connection<T>::start_internal`
+(`contrib/epee/include/net/abstract_tcp_server2.inl`), which runs the protocol
+config's `is_host_limit` and then the handler's `after_init_connection`
+synchronously on one io thread, with no yield between them. So although the
+cap's test and its increment are two separate acquisitions of the lock, a
+test-then-increment race between them can overshoot the cap by at most
+(io threads − 1), and that overshoot does not grow with load. For the RPC
+servers that is at most one connection: monerod runs two io threads per RPC
+server (`m_server.run(2, false)` in `daemonize::t_rpc::run`, `src/daemon/rpc.h`)
+and wallet-rpc runs one. A candidate claiming an RPC connection cap can be
+exceeded without bound has to show a yield or a second path between those two
+calls. Re-read `start_internal` and the `run(` thread counts on the head you
+are reviewing.
+
 ## The divergent path does not ship
 
 For code with multiple implementations of the same computation — interpreter
