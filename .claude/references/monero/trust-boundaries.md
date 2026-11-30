@@ -419,8 +419,18 @@ by what it does to fees and to the cost of verifying a block.
 has two callers that must agree: `get_difficulty_for_next_block`, which is
 cached, and `get_next_difficulty_for_alternative_chain`. `check_hash` has
 64-bit and 128-bit paths. `check_block_timestamp` requires a timestamp not below
-the median of the last `BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW` blocks and not above
-local time + `CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT`. The upper bound reads the
+the median of whatever timestamp vector its caller passes, and not above
+local time + `CRYPTONOTE_BLOCK_FUTURE_TIME_LIMIT`. Like difficulty, that
+vector has two callers that must agree. `check_block_timestamp_main_chain`
+passes the last `BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW` main-chain timestamps.
+`handle_alternative_block` passes the vector `build_alt_chain` filled: it
+pushes every alt-chain ancestor's timestamp, and `complete_timestamps_vector`
+tops it up from the main chain only while it holds fewer than
+`BLOCKCHAIN_TIMESTAMP_CHECK_WINDOW` entries. So a block on an alt chain deeper
+than the window is checked against a wider median than the main chain uses
+(see `Blockchain::build_alt_chain`, `Blockchain::complete_timestamps_vector`
+and the `check_block_timestamp(timestamps, b)` call in
+`Blockchain::handle_alternative_block`, all in `blockchain.cpp`). The upper bound reads the
 node's **clock**, so it is the one acceptance rule that is not a function of
 the chain. That is tolerable only because the rejection is not permanent.
 Ask whether a change makes the verdict depend on anything local. Timestamps
