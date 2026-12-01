@@ -394,8 +394,17 @@ for public and private zones.
   `sanitize_peerlist` drops loopback, local, zero-IP and port-equals-RPC-port
   entries and zeroes `last_seen`; `merge_peerlist` adds the rest to gray. This
   runs for timed-sync responses from inbound peers too.
-- **Bans.** `add_host_fail` blocks after `P2P_IP_FAILS_BEFORE_BLOCK` failures
-  for `P2P_IP_BLOCKTIME`; also `block_host`, `block_subnet`, `--ban-list`,
+- **Bans.** `add_host_fail` adds a weighted score per call, not one per
+  failure: callers pass 1, 5 or `P2P_IP_FAILS_BEFORE_BLOCK`
+  (`grep -n add_host_fail src/cryptonote_protocol/cryptonote_protocol_handler.inl`;
+  `drop_connection_with_score`, `drop_connections`). The host is blocked for
+  `P2P_IP_BLOCKTIME` only when the running total is strictly greater than
+  `P2P_IP_FAILS_BEFORE_BLOCK`, so one call worth `P2P_IP_FAILS_BEFORE_BLOCK`
+  (the bad-PoW drop) does not block by itself. The score never decays and
+  resets to `P2P_IP_FAILS_BEFORE_BLOCK/2` after a block
+  (`node_server::add_host_fail` in `src/p2p/net_node.inl`:
+  `m_host_fails_score[...] += score`, `if(fails > P2P_IP_FAILS_BEFORE_BLOCK)`,
+  `it->second = P2P_IP_FAILS_BEFORE_BLOCK/2`). Also `block_host`, `block_subnet`, `--ban-list`,
   `--enable-dns-blocklist` and unrestricted `set_bans`. After a 2026 DNS
   ban-list update, Rucknium reported about half of honest nodes running it.
 
