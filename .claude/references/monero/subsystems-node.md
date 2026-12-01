@@ -155,7 +155,15 @@ construction. Dispatch is through overloaded free `do_serialize` functions at
   `require_eof=true`.
 - Varints must be **canonical**: `tools::read_varint` returns
   `EVARINT_REPRESENT` (-2) for a `0x00` continuation byte at a non-zero shift
-  and `EVARINT_OVERFLOW` (-1) above the target width.
+  and `EVARINT_OVERFLOW` (-1) above the target width. **Truncation is not
+  rejected**, though: when the input ends after a continuation byte,
+  `tools::read_varint` (`src/common/varint.h`) returns the bytes read so far
+  (`if (first == last) { return read; }`), and
+  `binary_archive<false>::serialize_uvarint`
+  (`src/serialization/binary_archive.h`) accepts any `1 <= read`. So a varint
+  cut off at the end of the buffer parses as a partial value: a block blob
+  whose final `tx_hashes` count is `0x80` parses as a block with no
+  transactions and gets the canonical block's hash.
 - Every read-side allocation bound is keyed on
   `binary_archive<false>::remaining_bytes()`, and there are only a handful:
   `container.h` (element count ≤ bytes left, then
