@@ -599,6 +599,16 @@ bridge (`STREAM ACCEPT`) and handed to `boosted_tcp_server::add_connection`
 with `is_income = true`, the bytes read past the SAM reply passed as
 `initial_data`, and the remote I2P destination taken from that reply. The
 inbound key is persisted as `i2p_private_key` in the data directory.
+**Inbound is on by default:** `max_in_connections` defaults to -1, stored as
+an unlimited `uint32` `max_in_connection_count` (the `i2p_sam_config`
+constructor in `src/p2p/net_node.h`; `get_i2p_sam_max_connections` in
+`src/p2p/net_node.cpp`). Two SAM sessions run: a persistent inbound one and a
+TRANSIENT outbound one, and `sam_connect` uses the outbound one. The
+destination handler (`set_destination_handler`, in the
+`max_in_connections != 0` block of `node_server::handle_command_line`) sets
+the zone's `our_address`; `node_server::handle_timed_sync` then announces that
+address on outbound I2P connections (`outgoing_to_same_zone`), which also
+carry the node's local transactions.
 
 **Peer lists.** White (verified), gray (heard about), anchor (eclipse
 resistance). An address enters the white list only after a successful outbound
