@@ -181,7 +181,6 @@ In a running daemon (each verified by its creation site):
 |---|---|
 | **10** P2P/epee ASIO workers, shared by **every** network zone (public, Tor, I2P zones are constructed on the public zone's `io_context`) | `node_server::run` (`src/p2p/net_node.inl`) — `int thrds_count = 10;` |
 | the peers-logger thread | `node_server::run` (`mPeersLoggerThread`) |
-| one transient thread **per DNS seed lookup** | `node_server::get_dns_seed_nodes` (`dns_threads`) |
 | **2** io threads **per RPC server** (a second, restricted server exists when `--rpc-restricted-bind-port` is set) | `src/daemon/rpc.h` — `m_server.run(2, false)`; servers built in `src/daemon/daemon.cpp` |
 | one ZMQ thread | `ZmqServer::run` (`src/rpc/zmq_server.cpp`) |
 | one Blockchain async thread, running `io_context::run` | `Blockchain::init` (`m_async_pool.create_thread`) |

@@ -375,8 +375,13 @@ for public and private zones.
   outbound peers by `first_seen`.
 - **Filling.** `connections_maker` tries anchors, then white until
   `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
-  stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+  stripe is needed), then gray. Seeds are static IPs only
+  (`get_ip_seed_nodes`, via `get_seed_nodes`): `node_server::init` fills the
+  seed list once per zone, and only when there are no exclusive peers;
+  `node_server::connect_to_seed` then walks that list in one pass, with no
+  DNS lookup and no fallback stage
+  (`rtool reach get_seed_nodes src/p2p/net_node.inl`;
+  `rtool reach get_dns_seed_nodes` finds nothing).
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.

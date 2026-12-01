@@ -529,7 +529,7 @@ signed hashes.
 
 ## 11. DNS and the other ways the node learns about the world
 
-`src/common/dns_utils.cpp`, `src/common/updates.cpp`, `node_server::get_dns_seed_nodes`,
+`src/common/dns_utils.cpp`, `src/common/updates.cpp`, `node_server::get_seed_nodes`,
 `core::check_updates`, `core_rpc_server::on_get_public_nodes`
 
 - **Operator hostnames are always resolved.** `append_net_address`
@@ -537,11 +537,13 @@ signed hashes.
   `--add-priority-node`, `--add-exclusive-node` and `--seed-node` with the
   system resolver whatever `--proxy-allow-dns-leaks` says; only the automatic
   lookups below are gated.
-- **Seed nodes.** A fresh node looks up DNS seeds. Answers are thrown away
-  only when DNSSEC is available and fails to validate; an unsigned answer is
-  accepted. So a resolver or on-path attacker can supply the first peers of a
-  new node, which helps an eclipse attack. Seed lookups are skipped behind
-  `--proxy` unless `--proxy-allow-dns-leaks` is set.
+- **Seed nodes.** Master does not resolve DNS seeds. `node_server::init`
+  fills each zone's `m_seed_nodes` from `get_seed_nodes`, which for the public
+  zone returns the static IP list (`get_ip_seed_nodes`). So the first peers of
+  a new node come from those hardcoded IPs and any `--seed-node`, not from a
+  resolver. Check with `rtool reach get_dns_seed_nodes` (no such function in
+  the master graph) and `rtool reach get_seed_nodes src/p2p/net_node.inl`
+  (direct caller `node_server::init`).
 - **TXT records** (`load_txt_records_from_dns`: DNSSEC-valid, at least two,
   majority agreement) feed update checks (`--check-updates`, default
   `notify`), DNS checkpoints and the DNS blocklist (`--enable-dns-blocklist`,
