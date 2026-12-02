@@ -29,6 +29,14 @@ deque and list loaders size from a count read from the stream with no
 remaining-bytes check. The p2pstate file's `load_peers`
 (`net_peerlist.cpp`) does `elems.reserve(size)` the same way.
 
+One wallet-side case where it does hold: the binary serializer for
+`tx_source_entry` (`BEGIN_SERIALIZE_OBJECT` in
+`src/cryptonote_core/cryptonote_tx_utils.h`) rejects
+`real_output >= outputs.size()` while loading. So a pending_tx or construction
+data deserialized with `binary_archive` never holds an out-of-range
+`real_output`, and indexing `src.outputs[src.real_output]` after a successful
+load is in bounds.
+
 ## Proof-dimension bugs in RingCT and Bulletproofs+
 
 Indexing and buffer-sizing bugs in `src/ringct/` verification are frequently
