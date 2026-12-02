@@ -278,9 +278,17 @@ consistency check for transactions the wallet did not just build itself:
 wrappers of the same names in `parse_tx_from_str`, `parse_multisig_tx_from_str`, `load_multisig_tx`,
 `sign_multisig_tx`, `cold_sign_tx`, `make_multisig_tx_set`), and
 `check_consistent_ins_outs` across a set. The pending-tx checks re-derive
-input amounts, commitments, key images, ring members and destinations
-against `m_transfers` and the account keys, and require non-zero change to
-go to the sender. `sanity_check_unsigned_tx_set` takes no `m_transfers`, and
+input amounts, key images, ring members and destinations against
+`m_transfers` and the account keys, and require non-zero change to go to
+the sender. The real input's commitment is **not** checked against wallet
+state: `sanity_check_pending_tx` compares it only with
+`rct::commit(src.amount, src.mask)`, both taken from the construction data,
+and compares `src.mask` with `transfer.m_mask` only inside the
+`if (transfer.m_mask != rct::identity())` block (see its NOTE comment).
+The `set_cheap_data` lambda in the `exported_transfer_details` overload of
+`wallet2::import_outputs` sets `td.m_mask = rct::identity();` for every
+imported output, so a cold wallet never checks the commitment or mask
+against data it holds independently. `sanity_check_unsigned_tx_set` takes no `m_transfers`, and
 in `wallet2::sign_tx` the later `m_transfers` checks run after
 `import_outputs` has loaded the transfers from the same unsigned set.
 `sign_tx`, `parse_tx_from_str` and both `import_outputs` overloads refuse a
