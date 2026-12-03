@@ -208,7 +208,13 @@ C++ binaries. A change to one of those is not exercised by CI's test step.
 `tests/unit_tests/fcmp_pp.cpp` (proof verification from the fixed vectors
 `tests/data/fcmp_pp_verify_inputs_*in.bin`), the `fcmp_pp` cases in
 `tests/unit_tests/crypto.cpp`, `tests/performance_tests/fcmp_pp.h`, and the
-`cncrypto` vectors below; the only fuzz target is `fcmp-pp-point`, and the
+`cncrypto` vectors below. The FCMP++ fuzz targets are `fcmp-pp-point` and
+`fcmp-pp-curve-trees` (`git ls-tree master tests/fuzz/ | grep fcmp`); the
+second (`fcmp-pp-curve-trees_fuzz_tests` in `tests/fuzz/CMakeLists.txt`)
+grows a curve tree from valid, torsioned and invalid outputs and audits every
+layer (`audit_tree` and `compare_with_one_shot` in
+`tests/fuzz/fcmp-pp-curve-trees.cpp`). Neither has a seed corpus under
+`tests/data/fuzz/` or an entry in `contrib/fuzz_testing/fuzz.sh`. The
 DB tree code runs in tests only where `ENABLE_FCMP_INTEGRATION` is on
 (`git grep -il 'fcmp\|curve_trees' -- tests`).
 
