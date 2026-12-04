@@ -435,13 +435,15 @@ const VERDICT_SCHEMA = {
 }
 
 // REACHABILITY's verdict also carries what the call graph says about the
-// route it judged. Asked for in prose, no verifier ran rtool.
+// route it judged. Asked for in prose, no verifier ran rtool reach.
 const REACH_VERDICT_SCHEMA = {
   ...VERDICT_SCHEMA,
   properties: { ...VERDICT_SCHEMA.properties, graphRoute: { type: 'string', description:
-    'Run `rtool path <entrypoint> <symbol>` once, for the entrypoint of the route your verdict ' +
-    'rests on (or the one the call graph line names, if you found none), and copy, unedited, the ' +
-    'path it prints or the line it prints when there is none. A missing path refutes nothing.' } },
+    'Run `rtool path <entrypoint> <symbol>` once, for the entrypoint function of the route your ' +
+    'verdict rests on (else the first one the call graph line names), and copy, unedited, what it ' +
+    'prints. Pass function names as the graph prints them, without a trailing (file:line). If you ' +
+    'found no entrypoint and the call graph line names none, run `rtool callers <symbol>` and copy ' +
+    'its first lines instead. A missing path refutes nothing.' } },
   required: [...VERDICT_SCHEMA.required, 'graphRoute'],
 }
 
@@ -669,7 +671,7 @@ const anglesFor = (c) => ANGLES.map((a) => (a === 'REACHABILITY' && SPECIALIST[c
 // What each angle digs at, carried in the dispatch so the verifier does not
 // have to find its own angle in a long agent file.
 const ANGLE_BRIEF = {
-  REACHABILITY: 'Start at the input. Is it attacker-controlled in the terms of trust-boundaries.md, and is the path live in a default build? Walk the routes the proposer did not. The call graph line above is what rtool reach printed for the proposer: read each hop you rely on in the source. Fill graphRoute from one rtool path run for the route you judged. A missing path refutes nothing.',
+  REACHABILITY: 'Start at the input. Is it attacker-controlled in the terms of trust-boundaries.md, and is the path live in a default build? Walk the routes the proposer did not. The call graph line above is what rtool reach printed for the proposer: read each hop you rely on in the source. Fill graphRoute from one rtool path run for the route you judged, or rtool callers when there is no entrypoint to name. A missing path refutes nothing.',
   GUARD: 'Grant input and path, then find what stops it anyway: a serializer bound, a CHECK_AND_ASSERT_MES frames up, passes_max_size_check, a per-command byte cap, a type that cannot hold the value. Read it; do not assume it.',
   IMPACT: 'Grant the mechanism and ask what it buys: chain split, theft, remote crash, stuck thread, privacy loss, or nothing an observer did not already have.',
   DIVERGENCE: 'Ask whether two honest nodes reach different verdicts on the same block or transaction: base against head, either side of the fork height, pruned against full, or after different reorgs. For state, DB and format defects, also compare one node before and after a reorg, a crash between writes, a restart or an upgrade that reads old data. Find the exact input or event that splits them, or the reason none can.',

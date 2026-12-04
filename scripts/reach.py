@@ -755,7 +755,7 @@ def cmd_pr(root, base):
     head, why = head_of(root, g, hunks, mapped, moved)
     order = ranked(g, head, hunks, mapped, fns)
     if len(fns) > MAX_FUNCS:
-        print(f"{len(fns)} changed functions; the {MAX_FUNCS} with the most untrusted reach are listed, "
+        print(f"{len(fns)} changed functions; the {MAX_FUNCS} first by reach class, then path, are listed, "
               "the rest named at the end.\n")
     print("\n".join(head.intro()) + "\n" if head else why + "\n")
     done = set()

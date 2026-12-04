@@ -43,7 +43,8 @@ come from configuration, a build step, or a caller that can only be the
 operator? Is the path live in a default build? Then find the routes the
 proposer did not walk: a sink usually has more than one, and `lenses.md` lists
 the parallel implementations. Copy one `rtool path <entrypoint> <symbol>`
-run for the route you judged into `graphRoute`; a missing path refutes nothing.
+run for the route you judged into `graphRoute`, or `rtool callers <symbol>`
+when there is no entrypoint to name; a missing path refutes nothing.
 
 **GUARD.** Grant the input and the path, then find what stops it anyway. In
 this tree the guards that kill candidates are concrete: a constraint in the
