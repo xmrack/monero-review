@@ -157,6 +157,12 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
   carry the `rtool reach` output for its function (`graphReach`), which
   every verifier sees whatever its angle and which covers functions the pull
   request did not change.
+- Over 35 runs that got researchers to run rtool, but no verifier did, so
+  the REACHABILITY verdict must carry one `rtool path` run (`graphRoute`).
+- Functions are ranked by reach (untrusted only at the head, untrusted,
+  semi-trusted, neither) before PR_REACH.md's 60-function cap, and the brief
+  keeps one line per file before a second. Taken by path, the cap left up to
+  20 of 21 changed files out of the brief.
 - So every prompt still says: a path is a lead, and no path proves nothing.
   The panel's reachability angle refutes; a graph that could refute would turn
   a gap in the graph into a dismissed finding.

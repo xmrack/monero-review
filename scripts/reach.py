@@ -751,16 +751,18 @@ def cmd_pr(root, base):
     if isinstance(fns, str):
         print(fns)
         return
-    if len(fns) > MAX_FUNCS:
-        print(f"{len(fns)} changed functions; the first {MAX_FUNCS} by path are listed.\n")
     hunks, mapped, moved = to_graph(root, base, g.commit)
     head, why = head_of(root, g, hunks, mapped, moved)
+    order = ranked(g, head, hunks, mapped, fns)
+    if len(fns) > MAX_FUNCS:
+        print(f"{len(fns)} changed functions; the {MAX_FUNCS} with the most untrusted reach are listed, "
+              "the rest named at the end.\n")
     print("\n".join(head.intro()) + "\n" if head else why + "\n")
     done = set()
-    for fn in fns[:MAX_FUNCS]:
+    for fn, loc, _ in sorted(order[:MAX_FUNCS], key=lambda t: (t[0][2], t[0][3])):
         name, qual, path, start, end = fn
         print(f"## `{qual}` -- {path}:{start}-{end}\n")
-        i, caveat, hi, hcaveat, new = locate(g, head, hunks, mapped, fn)
+        i, caveat, hi, hcaveat, new = loc or locate(g, head, hunks, mapped, fn)
         if i is None:
             if new:
                 print("Added by this pull request, so not in the master graph.", end=" ")
@@ -789,6 +791,13 @@ def cmd_pr(root, base):
         elif head:
             print("\n".join(head.delta(hi, i, path) + head.new_reach(hi, i)))
         print()
+    rest = collections.defaultdict(list)
+    for fn, _, _ in order[MAX_FUNCS:]:
+        rest[fn[2]].append(f"`{short(fn[1])}`:{fn[3]}")
+    if rest:
+        print("**Not listed** (run `rtool reach <function> <path>:<line>`):\n")
+        for path in sorted(rest):
+            print(f"- {path}: " + ", ".join(sorted(rest[path], key=lambda s: int(s.rsplit(':', 1)[1]))))
 
 
 def changed_functions(root, base):
@@ -821,6 +830,36 @@ def locate(g, head, hunks, mapped, fn):
     return i, caveat, hi, hcaveat, new
 
 
+RANK_MAX = 400
+
+
+def reach_of(g, head, fn, loc):
+    """Rank (0 reached only at the head from untrusted input, 1 untrusted,
+    2 semi-trusted, 3 neither, 4 in no graph), the side and node read, and
+    the untrusted, semi-trusted and head-only untrusted entrypoints."""
+    i, _, hi, _, _ = loc
+    side, node = (g, i) if i is not None else (head.h, hi) if hi is not None else (None, None)
+    if node is None:
+        return 4, None, None, [], [], []
+    eps = side.reached(node)[0]
+    unt = [e for _, _, e in eps if side.entry[e][0] == "untrusted_external"]
+    semi = [e for _, _, e in eps if side.entry[e][0] == "semi_trusted_external"]
+    new = head.new_eps(hi, i)[0] if head and i is not None and hi is not None and head.to_m.get(hi) == i else []
+    new_unt = [e for _, _, e in new if head.h.entry[e][0] == "untrusted_external"]
+    return (0 if new_unt else 1 if unt else 2 if semi else 3), side, node, unt, semi, new_unt
+
+
+def ranked(g, head, hunks, mapped, fns):
+    """[(fn, locate(), reach_of())], the first RANK_MAX by rank then path,
+    the rest by path."""
+    out = []
+    for fn in fns[:RANK_MAX]:
+        loc = locate(g, head, hunks, mapped, fn)
+        out.append((fn, loc, reach_of(g, head, fn, loc)))
+    out.sort(key=lambda t: t[2][0])
+    return out + [(fn, None, None) for fn in fns[RANK_MAX:]]
+
+
 BRIEF_MAX = 12000
 PARSERS = {"HTTP request parser", "levin frame parser"}   # under every RPC or P2P path
 
@@ -839,19 +878,16 @@ def cmd_brief(root, base):
     hunks, mapped, moved = to_graph(root, base, g.commit)
     head = head_of(root, g, hunks, mapped, moved)[0]
     lines, broad, done = [], collections.defaultdict(list), set()
-    for fn in fns[:MAX_FUNCS]:
+    for fn, loc, rk in ranked(g, head, hunks, mapped, fns):
+        if loc is None:
+            break
         path, label = fn[2], f"`{short(fn[1])}` ({fn[2]}:{fn[3]})"
-        i, _, hi, _, _ = locate(g, head, hunks, mapped, fn)
-        side, node = (g, i) if i is not None else (head.h, hi) if hi is not None else (None, None)
+        i = loc[0]
+        rank, side, node, unt, semi, new_unt = rk
         if node is None or (side, node) in done:
             continue
         done.add((side, node))
-        eps = side.reached(node)[0]
-        unt = [e for _, _, e in eps if side.entry[e][0] == "untrusted_external"]
-        semi = [e for _, _, e in eps if side.entry[e][0] == "semi_trusted_external"]
         kinds = sorted({side.entry[e][1] for e in unt})
-        new = head.new_eps(hi, i)[0] if head and i is not None and hi is not None and head.to_m.get(hi) == i else []
-        new_unt = [e for _, _, e in new if head.h.entry[e][0] == "untrusted_external"]
         bits = []
         if new_unt:
             bits.append(f"reached only at the head from {len(new_unt)} untrusted entrypoint(s), e.g. "
@@ -867,7 +903,7 @@ def cmd_brief(root, base):
                 f", {len(semi)} semi-trusted, e.g. `{short(side.label(semi[0]))}` ({side.entry[semi[0]][1]})"))
         tag = " (new, head graph)" if i is None else ""
         if bits:
-            lines.append({"path": path, "text": label + tag + ": " + "; ".join(bits)})
+            lines.append({"path": path, "text": label + tag + ": " + "; ".join(bits), "rank": rank})
         else:
             broad[path].append((f"`{short(fn[1])}`" + (" (new)" if tag else ""), len(unt), kinds))
     for path, fs in broad.items():
@@ -882,14 +918,19 @@ def cmd_brief(root, base):
             names.append(f)
             k += 1
         lines.append({"path": path, "text": ", ".join(names)
-                      + (f" and {len(fs) - k} more" if k < len(fs) else "") + tail})
-    size = 0
-    for e in sorted(lines, key=lambda e: e["path"]):
+                      + (f" and {len(fs) - k} more" if k < len(fs) else "") + tail, "rank": 1})
+    # Over BRIEF_MAX, every file keeps its highest-ranked line before any file gets a second.
+    nth, size, keep = collections.Counter(), 0, []
+    for e in sorted(lines, key=lambda e: (e["rank"], e["path"])):
+        nth[e["path"]] += 1
+        e["n"] = nth[e["path"]]
+    for e in sorted(lines, key=lambda e: (e["n"], e["rank"], e["path"])):
         e["text"] = e["text"][:400]
-        size += len(e["text"]) + len(e["path"])
-        if size > BRIEF_MAX:
-            break
-        out["entries"].append(e)
+        if size + len(e["text"]) + len(e["path"]) <= BRIEF_MAX:
+            size += len(e["text"]) + len(e["path"])
+            keep.append(e)
+    for e in sorted(keep, key=lambda e: (e["path"], e["n"])):
+        out["entries"].append({"path": e["path"], "text": e["text"]})
     out["count"] = len(out["entries"])
     print(json.dumps(out, indent=0))
 

@@ -434,6 +434,17 @@ const VERDICT_SCHEMA = {
   required: ['holds', 'reasoning', 'decidingLine', 'provenance', 'consequence', 'consequenceClass'],
 }
 
+// REACHABILITY's verdict also carries what the call graph says about the
+// route it judged. Asked for in prose, no verifier ran rtool.
+const REACH_VERDICT_SCHEMA = {
+  ...VERDICT_SCHEMA,
+  properties: { ...VERDICT_SCHEMA.properties, graphRoute: { type: 'string', description:
+    'Run `rtool path <entrypoint> <symbol>` once, for the entrypoint of the route your verdict ' +
+    'rests on (or the one the call graph line names, if you found none), and copy, unedited, the ' +
+    'path it prints or the line it prints when there is none. A missing path refutes nothing.' } },
+  required: [...VERDICT_SCHEMA.required, 'graphRoute'],
+}
+
 // One finding read again on upstream master, for a merged pull request. One
 // answer per site, so a merged entry is fixed only when every site is.
 const MASTER_SCHEMA = {
@@ -658,7 +669,7 @@ const anglesFor = (c) => ANGLES.map((a) => (a === 'REACHABILITY' && SPECIALIST[c
 // What each angle digs at, carried in the dispatch so the verifier does not
 // have to find its own angle in a long agent file.
 const ANGLE_BRIEF = {
-  REACHABILITY: 'Start at the input. Is it attacker-controlled in the terms of trust-boundaries.md, and is the path live in a default build? Walk the routes the proposer did not. The call graph line above is what rtool reach printed for the proposer: read each hop you rely on in the source, and run rtool reach on any other function the path needs. A missing path refutes nothing.',
+  REACHABILITY: 'Start at the input. Is it attacker-controlled in the terms of trust-boundaries.md, and is the path live in a default build? Walk the routes the proposer did not. The call graph line above is what rtool reach printed for the proposer: read each hop you rely on in the source. Fill graphRoute from one rtool path run for the route you judged. A missing path refutes nothing.',
   GUARD: 'Grant input and path, then find what stops it anyway: a serializer bound, a CHECK_AND_ASSERT_MES frames up, passes_max_size_check, a per-command byte cap, a type that cannot hold the value. Read it; do not assume it.',
   IMPACT: 'Grant the mechanism and ask what it buys: chain split, theft, remote crash, stuck thread, privacy loss, or nothing an observer did not already have.',
   DIVERGENCE: 'Ask whether two honest nodes reach different verdicts on the same block or transaction: base against head, either side of the fork height, pruned against full, or after different reorgs. For state, DB and format defects, also compare one node before and after a reorg, a crash between writes, a restart or an upgrade that reads old data. Find the exact input or event that splits them, or the reason none can.',
@@ -1985,7 +1996,7 @@ const verifyAngle = (c, angle) => agent(
      'broken" is a fact about the finding, not a fault in it.',
     ].join('\n'),
     { label: 'verify:' + c.id + '/' + angle, phase: 'Verify', ...EFFORT,
-      schema: VERDICT_SCHEMA, agentType: 'monero-verifier' },
+      schema: angle === 'REACHABILITY' ? REACH_VERDICT_SCHEMA : VERDICT_SCHEMA, agentType: 'monero-verifier' },
   )
 
 // A missing or untraced vote is asked once more before the panel is counted.
@@ -2017,6 +2028,7 @@ const judged = await parallel(candidates.map((c) => () =>
     protocolPrivacy: votes[i] ? votes[i].protocolPrivacy === true : false,
     reasoning: votes[i] ? votes[i].reasoning : null,
     decidingLine: votes[i] ? votes[i].decidingLine : null,
+    graphRoute: votes[i] ? votes[i].graphRoute || null : null,
     provenance: votes[i] ? votes[i].provenance : null,
   }))
   // The panel checks the provenance rather than taking the proposer's word.
@@ -2139,7 +2151,8 @@ const advocated = await parallel(marginal.map((r) => () => agent(
    '',
    'What each angle concluded:',
    r.votes.map((v) => '  [' + v.angle + '] ' + (v.holds === null ? 'no answer' : (v.holds ? 'holds' : 'does not hold')) +
-     '\n      ' + (v.reasoning || '(none)') + '\n      deciding line: ' + (v.decidingLine || '(none)')).join('\n'),
+     '\n      ' + (v.reasoning || '(none)') + '\n      deciding line: ' + (v.decidingLine || '(none)') +
+     (v.graphRoute ? '\n      call graph: ' + v.graphRoute : '')).join('\n'),
    '',
    'Go read the lines those rejections turn on. Set rebutted only if a rejection',
    'is demonstrably wrong about the code, and cite the line that shows it. If the',
