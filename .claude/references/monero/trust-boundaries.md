@@ -695,6 +695,13 @@ row also applies, such as the same flaw letting a proof be forged.
    new `RCTType` switches on).
 6. **Unreachable lowers to LOW. It does not refute** (see the verifier).
 
+Where a root-level `flake.nix` and `flake.lock` exist, they belong to this
+surface too. They pin the nixpkgs revision that supplies the compiler and every
+library to a developer who runs `nix develop` (the README's instruction), so a
+change to the locked `rev` or `narHash` is a dependency-source change. Check
+`inputs.nixpkgs.url` and `devShells.default` in `flake.nix`, and
+`nodes.nixpkgs.locked.rev` / `nodes.nixpkgs.locked.narHash` in `flake.lock`.
+
 ## Severity anchoring by boundary
 
 A quick ceiling per boundary. It is a starting point, and the tiers and

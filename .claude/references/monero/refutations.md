@@ -281,6 +281,17 @@ design, and changing one changes the consensus tree. A width-0/1 proposal
 against `CurveTrees` is hardening, not a finding; it becomes one only if a
 pull request lets a width arrive from outside the source.
 
+## Nothing checks the pin, but a maintainer reviewed it
+
+A pinned revision plus content hash -- a `flake.lock` `rev` and `narHash`, or a
+submodule gitlink commit (`git ls-tree HEAD external/`) -- is trusted at
+maintainer review. Nothing in `.github/workflows/` checks any such pin against
+an upstream branch: the workflows check out with `submodules: recursive` and
+run no ancestry check on pinned commits. So "nothing verifies the pinned rev is
+on the named branch" is ordinary review trust, not a defect, unless you show
+the rev is off-branch or malicious. A change to the pin itself is still a
+dependency-source change worth naming (see `trust-boundaries.md` §9).
+
 ## It is test-only code
 
 Changes under `tests/` do not ship. They matter if they also modify non-test
