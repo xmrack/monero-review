@@ -342,6 +342,19 @@ read transaction stays open across it) that calls a `Blockchain` method taking
 the lock. Nested reads on one thread are safe: `mdb_txn_safe` skips the gate
 when `num_active_txns_per_thread != 0`.
 
+The hazard is not specific to `m_blockchain_lock`: **any mutex** is one if
+another thread can hold it while it opens a non-nested read, because that read
+spins on `creation_gate` once a resize has set it, and the resize
+(`BlockchainLMDB::do_resize` → `wait_no_active_txns`) is in turn waiting for
+the first thread's read to end. `HardFork::lock` is one such mutex:
+`HardFork::get_next_version` and `HardFork::get` take it
+(`CRITICAL_REGION_LOCAL(lock)`) and then call `db.height()` and
+`db.get_hard_fork_version()` (`src/cryptonote_basic/hardfork.cpp`). So a
+thread inside a counted read transaction that calls a `HardFork` method taking
+`lock` (such as `HardFork::get_current_version`) can deadlock against a resize
+the same way. To list the other `HardFork` methods that take it:
+`grep -n 'CRITICAL_REGION_LOCAL(lock)' src/cryptonote_basic/hardfork.cpp`.
+
 **`block_rtxn_start()` silently returns the write transaction** when called on
 the writer thread with a write transaction open (batch or `block_wtxn`), so
 reads on that thread see uncommitted data.
