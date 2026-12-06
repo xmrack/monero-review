@@ -335,9 +335,18 @@ decrypts with ChaCha20 (no MAC) and tries `binary_archive` (types in
 those fail it parses the raw file as an **unencrypted**
 `portable_binary_iarchive`, then `binary_iarchive`. The post-load index
 checks against `m_transfers` are in the same function. The Boost fallbacks
-size containers from the stream's count with no remaining-bytes check
-(`t.reserve(count)` in `boost/serialization/vector.hpp`), unlike
-`binary_archive`.
+size containers from the stream's count with no remaining-bytes check,
+unlike `binary_archive`, and they resize rather than only reserve, so
+every element is default-constructed or zero-filled and the memory is
+really touched, not just reserved address space.
+`boost/serialization/vector.hpp` calls `t.resize(count)` on the bitwise
+path and for `vector<bool>`; its non-bitwise path reserves and then
+calls `stl::collection_load_impl`
+(`boost/serialization/collections_load_imp.hpp`), which does
+`t.resize(count)`; and `basic_binary_iprimitive::load(std::string &)` in
+`boost/archive/impl/basic_binary_iprimitive.ipp` does `s.resize(l)`.
+Check with
+`grep -n 'reserve\|resize' boost/serialization/vector.hpp boost/serialization/collections_load_imp.hpp`.
 
 Other blobs that arrive from outside and are parsed or believed:
 `import_key_images`, `import_outputs_from_str`, `import_multisig`, `parse_uri`,
