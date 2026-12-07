@@ -386,8 +386,9 @@ confirmed transactions and the background-sync records, and crops
 pops `m_uses` entries from it. The false view is not corrected in place; it is
 deleted.
 
-So a corruption that lives only in state at or above the fork height is
-transient, and the finding needs to say what damage is done before the detach
+So a corruption that lives only in state at or above the fork height, and
+was written for a block the wallet went on to append to `m_blockchain`, is
+transient (see the half-processed-block limit below), and the finding needs to say what damage is done before the detach
 lands -- a spent key image, a leaked address, funds moved. "The wallet believes
 something wrong for a while" is not by itself an impact.
 
@@ -412,7 +413,7 @@ case still rests on the resync above. And a throw inside
 `m_multisig_rescan_info` installed, because it is cleared only at the end of
 `wallet2::refresh`.
 
-Three limits:
+Four limits:
 
 - **Only at or above the fork height.** State the daemon influenced below the
   point the wallet detaches to is untouched, and so is anything already written
@@ -432,6 +433,17 @@ Three limits:
   `import_blockchain`).
   A state you can drive into one of those throws is a finding about the detach
   itself, not something the detach refutes.
+- **Not state written for a block whose processing threw.**
+  `wallet2::process_new_blockchain_entry` credits transfers and payments
+  transaction by transaction and calls `m_blockchain.push_back` only after
+  the tx loop, so a throw part-way leaves those entries recorded at height
+  `m_blockchain.size()` with no hash appended. The next block at that height,
+  honest or not, takes the `current_index >= m_blockchain.size()` branch of
+  `wallet2::process_parsed_blocks`, which calls
+  `process_new_blockchain_entry` without `handle_reorg` (only the
+  `bl_id != m_blockchain[current_index]` branch reorgs). `detach_blockchain`
+  never runs and the entries persist. A finding that can make block
+  processing throw after some transfers were credited is not refuted here.
 
 ## Every key-image import with `check_spent` needs a trusted daemon
 
