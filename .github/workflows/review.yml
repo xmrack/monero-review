@@ -177,9 +177,11 @@ jobs:
           # A sweep never runs beside other work. No status filter: a run held by a
           # concurrency group is `pending`, which the API cannot filter on. Fails open:
           # one extra review is cheaper than a queue that silently stops.
+          # 47900649341 is stuck queued and GitHub refuses to cancel or delete it.
           busy=$(gh api "repos/$REVIEW_REPO/actions/workflows/review.yml/runs?per_page=30" \
                    --jq '[.workflow_runs[]
                           | select(.status != "completed")
+                          | select(.id != 47900649341)
                           | select(.id != (env.RUN_ID | tonumber))] | length' \
                  2>/dev/null) || {
             echo "::warning::could not read the run list; sweeping without the busy check"
