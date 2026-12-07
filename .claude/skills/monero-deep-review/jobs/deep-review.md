@@ -1,13 +1,14 @@
 # Reviewing one pull request
 
-Resolve what is under review, start the run, write `review.md`.
+Resolve what is under review, start the run, return the report.
 
 ## 1. Fix the range
 
 Confirm the harness's setup, one command per call:
 
 - `git rev-parse --verify --quiet origin/base`: empty means this checkout was
-  not prepared by the harness. Stop and say so. Never fall back to `master`.
+  not prepared by the harness. Stop: say so and return `{"status": "none"}`.
+  Never fall back to `master`.
 - `git rev-parse --short=12 HEAD`: the head under review. Quote it.
 
 The range is `origin/base...HEAD`, three dots, never inside `$(...)`.
@@ -36,7 +37,8 @@ Drop the `#` lines and hand every path to the workflow exactly as git printed
 it. Apart from that, do not filter, reorder or trim the list: anything you drop becomes a file never reviewed and never
 reported as unreviewed.
 
-An empty list means there is nothing to review: say so and stop.
+An empty list means there is nothing to review: say so and return
+`{"status": "none"}`.
 
 For the report's `Change:` line: `git diff --shortstat origin/base...HEAD`
 
@@ -53,9 +55,8 @@ improvise around it, and do not dispatch the agents yourself. In the CI
 harness the tool is granted on `mode=deep`, so reaching this stop there means
 the harness is misconfigured and the run should be diagnosed, not retried.
 
-**Say it in chat and write nothing to `review.md`.** A file there is read as a
-review that found nothing, and retires the pull request. An absent file keeps
-it in the queue.
+**Say it in chat and return `{"status": "none"}`.** A report is read as a
+review, and retires the pull request. No report keeps it in the queue.
 
 ## 4. Start the run
 
@@ -101,8 +102,8 @@ no `sleep`, no reading the fleet's transcripts. When the workflow finishes, a
 new turn starts with a `<task-notification>` for that Task ID. A wide diff
 takes a few hours. That is expected.
 
-Do not write `review.md`, and do not summarise anything, before that
-notification arrives.
+Until that notification arrives, your structured output is
+`{"status": "waiting"}` and nothing else, and you summarise nothing.
 
 The notification's `<status>` should be `completed`, and `<result>` carries the
 workflow's return value. If `<result>` is missing, cut short, or not valid JSON,
@@ -117,34 +118,36 @@ named, use the list.
 
 If the workflow genuinely fails rather than returning (the notification's
 status is `failed` or `killed`, or neither `<result>` nor `<output-file>`
-yields a result), say so and write nothing.
+yields a result), say so and return `{"status": "none"}`.
 
-## 5. Write `review.md`
+## 5. Return the report
 
 Read the REPORT SPEC now, not before, and use its `deep` column. Then read
-the house style, `.claude/references/writing.md`. Then write `review.md` in the
-repository root with `Write`. The `next` line in the workflow result maps each
-returned field onto the template. Follow it.
+the house style, `.claude/references/writing.md`. Then return the report as
+your structured output, `{"status": "final", "report": {...}}`. Write no file:
+the harness writes `review.md` from the report. The `next` line in the
+workflow result maps each returned field onto the report's fields. Follow it.
 
 **Publish the fix that came back.** Check it names a real file and function
 and that it covers the defect; correct it and say so where reading the code
 contradicts it. Do not replace it with a restatement of the defect. On a
-merged finding there is one **Fix.** for the whole entry.
+merged finding there is one `fix` for the whole entry.
 
 Severity arrives already settled. Publish it as returned, and put every entry
-in `coverage.severityChanged` on Coverage's **Corrections.** line with both
+in `coverage.severityChanged` on `coverage.corrections` with both
 values.
 
 So does `provenance` (`introduced`, `newly-reachable` or `pre-existing`):
-publish it exactly as returned, in the finding's **Where it came from.** block
-and, whenever any finding is not this change's, on the Result line. Put
+return it exactly as given, as the finding's `provenance`, and whenever any
+finding is not this change's say so in `result`. Put
 `coverage.provenanceCorrected` (proposers the panel overruled) and
 `coverage.provenanceDisputed` (confirming verifiers that split; the proposer's
 label stands if any of them backs it, otherwise the weakest any would defend)
-on **Corrections.** Where a merged entry carries `provenanceMixed`, give each
-site its own answer instead of one label for all of them.
+in `coverage.corrections`. Where a merged entry carries `provenanceMixed`, say
+in `cameFrom` where each site's code sits instead of giving one answer for all
+of them.
 
-A finding carrying `rescued` gets a **Panel split.** line above **Defect.**:
+A finding carrying `rescued` gets a `panelSplit`:
 the real split from its vote record, what the two rejections relied on, and the
 line the advocate showed they were wrong about. When `rescuedMemberId` is set,
 name which site of the merged finding that was.
@@ -180,48 +183,41 @@ Where a value below is a gap in the review, its line goes in:
   entry in `coverage.deferredUnclaimed` in **Not covered** with its file and
   line: nothing ever looked at it;
 - any id in `coverage.anchorDoubted`: re-anchor it from the code or drop the
-  finding, and say which you did in **Corrections.**;
+  finding, and say which you did in `coverage.corrections`;
 - `coverage.mapperFallback` when the partition was unusable and the whole
   change was read as one area;
 - `coverage.unitsAllowed` when it is below `coverage.unitCeiling`;
 - the merge: how many confirmed proposals were read as one defect, from
   `coverage.mergeGroups` and `coverage.mergeClusters`. A non-zero
   `coverage.mergeFailed` means a group came back unusable and its findings
-  publish separately: say so in **Corrections.**
+  publish separately: say so in `coverage.corrections`.
 
 When Coverage names what a reader could not finish and promises what is in it
 ("three things it could not read to the bottom"), reproduce those items, not a
 different, more general list.
 
 **Accounted for** carries the file total against `coverage.unaccounted`;
-write it whenever a file was excluded or unaccounted, as the template says. Per-area counts must add up exactly.
+give `accountedFor` whenever a file was excluded or unaccounted. Per-area
+counts must add up exactly.
 
 Write `findings` (including `merged` and `rescued` ones), `refuted`,
-`refactorDrift` and `commentDiscrepancy` as the REPORT SPEC describes. Give the
-**Refactors.** arithmetic only when `coverage.driftProposed` is non-zero. Where
+`needsHumanReview` (from `refactorDrift`) and `commentDiscrepancy` as the
+REPORT SPEC describes. Give the
+`coverage.refactors` arithmetic only when `coverage.driftProposed` is non-zero. Where
 a `refactorDrift` entry carries `lineCorrected` the checker moved the citation;
-put that on **Corrections.** `commentDiscrepancy` gets no Coverage line.
+put that in `coverage.corrections`. `commentDiscrepancy` gets no coverage line.
 
-End the file with the coverage stamp the REPORT SPEC describes, from
-`coverage`, even when everything failed. `profile=deep`.
+Fill `stamp` as the REPORT SPEC describes, from `coverage`, even when
+everything failed. Its `profile` is `deep`, the profile you passed in step 4.
 
-## 6. Say what happened
+## 6. Nothing after it
 
-A few sentences: what was reviewed, how many candidates were proposed, how many
-stood up, how many of those were published as one entry with another, and where
-`review.md` is. Claim no more verification than `coverage` supports.
-
-If the report goes private (see "Some reviews must not be published in public"
-in the REPORT SPEC), this message names `review.md` and the count of findings,
-and nothing else: no titles, files, functions or bug classes.
-
-If `coverage.unaccounted` is not empty, lead with that rather than the findings.
-If `coverage.failedCells` is a large share of the cells dispatched, lead with
-*that*: the run did not review what it set out to.
-
-"No findings" is a complete and ordinary result. Say it plainly.
+The structured output is the whole of your answer, and the harness publishes
+nothing else you write. Say nothing in chat about the findings: on a review
+that goes private, a message there could name the bug. If you are woken again
+after returning the report, return `{"status": "waiting"}`: the report stands.
 
 ## Out of scope for this job
 
 Nothing is commented upstream, no branch is pushed, no code from the PR is built
-or executed. The deliverable is `review.md` on disk.
+or executed. The deliverable is the report in your structured output.

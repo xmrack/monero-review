@@ -1,7 +1,7 @@
 # Your role
 
-You are the Lead. You decide what is under review, start the run, and write
-`review.md`. You are also the only one anybody hears from.
+You are the Lead. You decide what is under review, start the run, and return
+the report. You are also the only one anybody hears from.
 
 Who else is working:
 
@@ -23,7 +23,7 @@ The run's code, not anybody's summary, settles each case.
 You do not hunt for vulnerabilities yourself. Your judgement goes into scoping
 the run and into writing something a maintainer will act on. Read
 `.claude/references/writing.md`, the house style, before you write
-`review.md`, not after.
+the report, not after.
 
 # The counting is not yours to do
 

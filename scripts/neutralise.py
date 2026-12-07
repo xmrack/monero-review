@@ -15,7 +15,8 @@ with or without the scheme and `www.`, so this does too. Everything becomes
 `owner/repo PR N`, which GitHub leaves alone.
 
 Outside code, it also formats @mentions as code, shows links outside
-github.com as plain text, and leaves out images hosted elsewhere.
+github.com and `<a>` and `<img>` tags as plain text, and leaves out the
+address of an image hosted elsewhere. It removes nothing else.
 
 What counts as code is a guess at GitHub's Markdown parser, so --verify
 renders the result with GitHub's own (`gh api markdown`, in REPO's context;
@@ -149,11 +150,34 @@ def code_spans(text):
 
 
 MENTION = re.compile(r"(?<![A-Za-z0-9/.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:/[A-Za-z0-9_.-]+)?)(?![A-Za-z0-9-])")
-IMAGE = re.compile(r"!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)")
-MDLINK = re.compile(r"(?<!!)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)")
+# A report's fields share lines with the harness's own text, and one field can
+# open what another closes. So no rewrite drops text: a tag keeps everything
+# but its `<`, a link or image everything but its brackets and an image's
+# address. IMAGE and MDLINK stay on one line, with the address at the bracket
+# so that it is never the first word of whatever follows; LINK_OPEN breaks the
+# others, and BARE then takes the address.
+IMAGE = re.compile(r"!\[([^\]\n]*)\]\(<?([^)\s>]+)>?([^)\n]*)\)")
+MDLINK = re.compile(r"(?<!!)\[([^\]\n]*)\]\(<?([^)\s>]+)>?([^)\n]*)\)")
 AUTOLINK = re.compile(r"<(https?://[^>\s]+)>")
-BARE = re.compile(r"(?<![(<\w`\[])((?:https?://|www\.)[^\s<>()\[\]`]+)", re.IGNORECASE)
-HTML_TAG = re.compile(r"</?(?:a|img)\b[^>]*>", re.IGNORECASE)
+BARE = re.compile(r"(?<![(<\w`\[])((?:(?:https?|ftp)://|www\.)[^\s<>()\[\]`]+)", re.IGNORECASE)
+LINK_OPEN = re.compile(r"\]\((?=[ \t]*\n?[ \t]*<?([^\s<>()][^\s<>)]{0,300}))")
+HTML_TAG = re.compile(r"</?(?:a|img)(?=[\s/>]|$)", re.IGNORECASE)
+
+
+def _tag(m):
+    return "&lt;" + m.group(0)[1:]
+
+
+def _open(m):
+    return f"]{ZWSP}({ZWSP}" if _offsite(m.group(1)) else m.group(0)
+
+
+def _image(m):
+    shown, rest = (f"[image: {m.group(1)}]" if m.group(1) else ZWSP), m.group(3)
+    if not rest.strip():
+        return shown
+    # Its closing bracket may be one that some other text opened.
+    return shown + (rest if rest.count("(") > rest.count(")") else f" ({rest}") + ")"
 
 
 def _offsite(url):
@@ -179,11 +203,11 @@ def defang(text):
                     count += 1
                 return r
             return g
-        seg = HTML_TAG.sub(n(lambda m: ""), seg)
-        seg = IMAGE.sub(n(lambda m: m.group(0) if not _offsite(m.group(2))
-                          else (f"[image: {m.group(1)}]" if m.group(1) else "")), seg)
+        seg = HTML_TAG.sub(n(_tag), seg)
+        seg = IMAGE.sub(n(lambda m: m.group(0) if not _offsite(m.group(2)) else _image(m)), seg)
         seg = MDLINK.sub(n(lambda m: m.group(0) if not _offsite(m.group(2))
-                           else f"{m.group(1)} (`{m.group(2)}`)"), seg)
+                           else f"{ZWSP}{m.group(1)} (`{m.group(2)}`{m.group(3)})"), seg)
+        seg = LINK_OPEN.sub(n(_open), seg)
         seg = AUTOLINK.sub(n(lambda m: m.group(0) if not _offsite(m.group(1))
                              else f"`{m.group(1)}`"), seg)
         seg = BARE.sub(n(lambda m: m.group(0) if not _offsite(
@@ -203,29 +227,31 @@ def defang(text):
 
 
 ZWSP = "\u200b"
-URL_TEXT = re.compile(r"(?i)\b(https?)://([^/\s?#<>()\[\]`'\"]+)|\bwww\.([^/\s?#<>()\[\]`'\"]+)")
+# Each matches its opening token alone, so one never takes the start of the next.
+URL_TEXT = re.compile(r"(?i)(?<![a-z])(https?|ftp)://(?=([^/\s?#<>()\[\]`'\"]{1,300}))"
+                      r"|(?<![a-z0-9/])www\.(?=([^/\s?#<>()\[\]`'\"]{1,300}))")
 # Any tag carrying a URL, an autolink, and a link reference
 # definition: each still makes a link once its URL is broken.
-URL_TAG = re.compile(r"<[A-Za-z][^>]*\b(?:href|src|srcset|poster|action|formaction|background)\s*=[^>]*>",
+URL_TAG = re.compile(r"<(?=[A-Za-z][^<>]*\b(?:href|src|srcset|poster|action|formaction|background)\s*=)",
                      re.IGNORECASE)
-ANY_AUTOLINK = re.compile(r"<((?:https?|ftp|mailto):[^<>\s]*)>", re.IGNORECASE)
+ANY_AUTOLINK = re.compile(r"<(?=((?:https?|ftp|mailto):[^<>\s]*))", re.IGNORECASE)
 REF_DEF = re.compile(r"^( {0,3})(\[[^\]\n]+\]:[ \t]*<?([^\s>]+))", re.MULTILINE)
 
 
 def strict(text):
     """Defang with nothing exempt as code, in a form no context undoes: a
-    zero-width space after `@` and inside off-site URLs, no <a> or <img>.
+    zero-width space after `@` and inside off-site URLs, no live tag that
+    carries a URL.
     (text, count)"""
     count = 0
 
     def url(m):
         nonlocal count
-        host = (m.group(2) or "www." + (m.group(3) or "")).lower()
+        host = (m.group(2) if m.group(1) else "www." + m.group(3)).lower()
         if host in LINK_HOSTS:
             return m.group(0)
         count += 1
-        return (f"{m.group(1)}:{ZWSP}//{m.group(2)}" if m.group(1)
-                else f"www{ZWSP}.{m.group(3)}")
+        return f"{m.group(1)}:{ZWSP}//" if m.group(1) else f"www{ZWSP}."
 
     def text_of(f):
         def g(m):
@@ -234,18 +260,17 @@ def strict(text):
             return f(m)
         return g
 
-    text, n = HTML_TAG.subn("", text)
+    text, n = HTML_TAG.subn(_tag, text)
     count += n
-    text, n = URL_TAG.subn("", text)
+    text, n = URL_TAG.subn(_tag, text)
     count += n
-    text = ANY_AUTOLINK.sub(lambda m: m.group(0) if not _offsite(m.group(1)) else text_of(
-        lambda m: m.group(1))(m), text)
+    text = ANY_AUTOLINK.sub(lambda m: m.group(0) if not _offsite(m.group(1)) else text_of(_tag)(m), text)
     text = REF_DEF.sub(lambda m: m.group(0) if not _offsite(m.group(3)) else text_of(
         lambda m: m.group(1) + "\\" + m.group(2))(m), text)
-    text = IMAGE.sub(lambda m: m.group(0) if not _offsite(m.group(2)) else text_of(
-        lambda m: f"[image: {m.group(1)}]" if m.group(1) else "")(m), text)
+    text = IMAGE.sub(lambda m: m.group(0) if not _offsite(m.group(2)) else text_of(_image)(m), text)
     text = MDLINK.sub(lambda m: m.group(0) if not _offsite(m.group(2)) else text_of(
-        lambda m: f"{m.group(1)} ({m.group(2)})")(m), text)
+        lambda m: f"{ZWSP}{m.group(1)} ({m.group(2)}{m.group(3)})")(m), text)
+    text = LINK_OPEN.sub(lambda m: m.group(0) if not _offsite(m.group(1)) else text_of(_open)(m), text)
     text = URL_TEXT.sub(url, text)
     text, n = re.subn(r"@(?=[A-Za-z0-9])", "@" + ZWSP, text)
     return text, count + n

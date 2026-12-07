@@ -5,10 +5,11 @@ The review run reads a stranger's pull request and is read-only by
 construction. It cannot open a pull request against this repository, and it
 must not: everything it read this run is untrusted by assumption, and a change
 to the files that tell the reviewer what to think is this pipeline's own
-supply chain. So the Lead writes what it found into a JSON stamp, this script
-lifts it out into a file for a later job that has write access and has never
-seen the Monero tree, and the stamp is REMOVED from the review before the
-issue is published -- a Monero maintainer has no use for our housekeeping.
+supply chain. So the Lead returns what it found, render_report.py writes it
+into a JSON stamp, this script lifts it out into a file for a later job that
+has write access and has never seen the Monero tree, and the stamp is REMOVED
+from the review before the issue is published -- a Monero maintainer has no
+use for our housekeeping.
 
 Both halves matter. Not extracting loses the finding; not stripping publishes
 JSON into somebody else's issue.
@@ -28,8 +29,8 @@ import sys
 # truncates its own entry rather than swallowing the coverage stamp below it.
 STAMP = re.compile(r"<!--[ \t]*workflow-updates\b(.*?)-->",
                    re.DOTALL | re.IGNORECASE)
-# The same thing anchored to its own line, which is where the REPORT SPEC puts
-# it and how it is normally written. Stripping with this one first takes the
+# The same thing anchored to its own line, which is where render_report.py
+# writes it. Stripping with this one first takes the
 # trailing newline too, so removing a stamp that stood alone does not leave a
 # blank line behind.
 #
