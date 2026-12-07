@@ -1194,7 +1194,7 @@ retryAt.forEach((i, k) => { researched[i] = retried[k] })
 const cellsRetried = retryAt.length
 
 // EARLIER REVIEWS. Each finding an earlier review of this pull request
-// published is read again at this head, so a re-review says what became of
+// published, and no later review settled, is read again at this head, so a re-review says what became of
 // it rather than starting from nothing. One that still holds is proposed as a
 // candidate and faces the panel like any other.
 const PRIOR = (Array.isArray(a.priorFindings) ? a.priorFindings : [])
@@ -1839,7 +1839,7 @@ const priorEntries = (findingIdOf) => PRIOR.map((p) => {
 const priorNext = PRIOR.length ? [
   '',
   'EARLIER REVIEWS. `priorFindings` has one entry per finding an earlier review of',
-  'this pull request published. Write `## Earlier findings` above `## Refuted`,',
+  'this pull request published and no later review settled. Write `## Earlier findings` above `## Refuted`,',
   'one bullet per entry, status FIRST so a reader sees at a glance whether it was',
   'fixed: **<status>** · `#<issue>` · <title> (was <severity>) · <what settles it>.',
   'Status from `now`: Still holds (name the finding id it is published as),',

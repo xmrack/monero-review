@@ -3,9 +3,15 @@
 
 Reads this repository's open review issues for the pull request -- only the
 workflow's own or the repository owner's, titled `Review: <upstream>#<n> @
-<sha>` -- at any head but the one under review, and returns one entry per `### [SEVERITY]` heading under
-`## Findings`. Issues are never closed automatically, so the same finding
-can appear in several; it is taken once, from the newest.
+<sha>` -- at any head but the one under review, and returns one entry per
+`### [SEVERITY]` heading under `## Findings` that no later review settled.
+
+A later review settles a MEDIUM or LOW finding when its `## Earlier findings`
+lists it as Fixed, Does not hold, Refuted now or Still holds (that review
+published it again). Those statuses are report text, so a CRITICAL or HIGH
+finding is never settled by them: it is read again until its issue is
+closed. Issues are never closed automatically, so the same finding can appear
+in several; it is taken once, from the newest.
 
 Usage: prior_findings.py <review-repo> <pr-number> <head-sha12>
 Env:   GH_TOKEN (optional), API (optional base URL, for testing),
@@ -26,7 +32,14 @@ TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 REVIEW_BOT = os.environ.get("REVIEW_BOT", "github-actions[bot]")
 # A finding body is cut here; the reader re-reads the code anyway.
 MAX_BODY = 2500
-MAX_FINDINGS = 18
+SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW")
+SETTLED = ("Still holds", "Fixed", "Does not hold", "Refuted now")
+# A guard on fan-out; the most measured on one pull request was 26.
+MAX_FINDINGS = 60
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[ \t]*$|\Z)", re.M | re.S)
+EARLIER = re.compile(
+    r"^- \*\*(Still holds|Fixed|Does not hold|Refuted now|Not settled)\*\*"
+    r" · `#(\d+)` · (.*?) \(was [A-Z]+\)", re.M)
 
 
 def get(path, params):
@@ -40,13 +53,19 @@ def get(path, params):
         return json.load(resp)
 
 
+def key(title):
+    return re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+
+
+def section(body, name):
+    m = re.search(rf"^## {name}[ \t]*\n(.*?)(?=^## |\Z)", body, re.M | re.S)
+    return m.group(1) if m else ""
+
+
 def findings_of(body):
     """(severity, title, text) for each finding under `## Findings`."""
-    m = re.search(r"^## Findings[ \t]*\n(.*?)(?=^## |\Z)", body, re.M | re.S)
-    if not m:
-        return []
     out = []
-    for part in re.split(r"^(?=### \[)", m.group(1), flags=re.M):
+    for part in re.split(r"^(?=### \[)", section(body, "Findings"), flags=re.M):
         h = re.match(r"### \[([A-Z]+)\][ \t]*(.*)\n", part)
         if not h:
             continue
@@ -54,20 +73,18 @@ def findings_of(body):
     return out
 
 
-def main():
-    repo, pr, head = sys.argv[1], sys.argv[2], sys.argv[3][:12]
+def settled_by(body):
+    """(issue, title key) for each earlier finding this review settled."""
+    text = section(FENCE.sub("", body), "Earlier findings")
+    return {(int(n), key(t)) for s, n, t in EARLIER.findall(text) if s in SETTLED}
+
+
+def select(issues, owner, pr, head):
     title_re = re.compile(rf"^Review: \S+#{re.escape(pr)} @ ([0-9a-f]{{12}})\b")
-    issues = []
-    for page in range(1, 11):
-        rows = get(f"/repos/{repo}/issues", {
-            "state": "open", "labels": f"pr-{pr}", "per_page": 100, "page": page})
-        issues.extend(rows)
-        if len(rows) < 100:
-            break
-    trusted = {REVIEW_BOT, repo.split("/")[0]}
-    out, seen = [], set()
-    # Newest first, so a finding repeated across reviews is taken once, from
-    # the latest review that published it.
+    trusted = {REVIEW_BOT, owner}
+    out, seen, dropped, settled = [], set(), set(), set()
+    # Newest first: a review can only settle findings of older ones, and a
+    # finding repeated across reviews is taken from the latest.
     for issue in sorted(issues, key=lambda i: i["number"], reverse=True):
         if "pull_request" in issue:
             continue
@@ -76,14 +93,37 @@ def main():
         t = title_re.match(issue.get("title", ""))
         if not t or t.group(1) == head:
             continue
-        for sev, title, text in findings_of(issue.get("body") or ""):
-            key = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
-            if key in seen:
+        body = issue.get("body") or ""
+        for sev, title, text in findings_of(body):
+            k = key(title)
+            if k in seen:
                 continue
-            seen.add(key)
+            if sev not in ("CRITICAL", "HIGH") and (
+                    k in dropped or (issue["number"], k) in settled):
+                dropped.add(k)
+                continue
+            seen.add(k)
             out.append({"issue": issue["number"], "sha": t.group(1),
                         "severity": sev, "title": title, "body": text})
-    print(json.dumps(out[:MAX_FINDINGS], indent=1))
+        settled |= settled_by(body)
+    rank = {s: i for i, s in enumerate(SEVERITY_ORDER)}
+    out.sort(key=lambda f: rank.get(f["severity"], len(rank)))
+    if len(out) > MAX_FINDINGS:
+        print(f"warn: {len(out) - MAX_FINDINGS} earlier finding(s) over the cap left out",
+              file=sys.stderr)
+    return out[:MAX_FINDINGS]
+
+
+def main():
+    repo, pr, head = sys.argv[1], sys.argv[2], sys.argv[3][:12]
+    issues = []
+    for page in range(1, 11):
+        rows = get(f"/repos/{repo}/issues", {
+            "state": "open", "labels": f"pr-{pr}", "per_page": 100, "page": page})
+        issues.extend(rows)
+        if len(rows) < 100:
+            break
+    print(json.dumps(select(issues, repo.split("/")[0], pr, head), indent=1))
 
 
 if __name__ == "__main__":
