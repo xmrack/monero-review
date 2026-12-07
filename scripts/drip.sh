@@ -4,9 +4,8 @@
 # No GitHub credential: the claude CLI is already authenticated, and picking
 # which PR to review only reads public data. Results land in reviews/.
 #
-# One of two ways to drive the drip; GitHub's own scheduler is not a third --
-# see "the schedule" in the README for why it has never fired here. This one
-# needs no credential but leaves results in reviews/ locally. The alternative,
+# One of two ways to drive the drip; the workflow's own schedule is off. This
+# one needs no credential but leaves results in reviews/ locally. The alternative,
 # `gh workflow run review.yml -f pr=sweep` from cron, files them as issues.
 #
 # Run ONE of them, not both: this script skips PRs by looking at reviews/
@@ -52,9 +51,8 @@ if [ -z "$pr" ]; then
 fi
 
 log "reviewing PR $pr"
-# `auto` lets review-local.sh route the tier and pick the model with it --
-# Sonnet on a light diff, Opus otherwise. Set MODEL to pin one for every PR
-# the drip picks.
+# `auto` lets review-local.sh pick the model, the same on both tiers. Set MODEL
+# to pin another.
 if "$HERE/review-local.sh" "$pr" "${MODEL:-auto}"; then
   log "done: PR $pr"
 else

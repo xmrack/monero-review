@@ -17,10 +17,9 @@ reviewed and it is the newest unreviewed item on every tick forever, blocking
 the queue and re-burning the budget each time.
 
 That question was answered purely by elapsed time: under MIN_REAL_ATTEMPT_
-SECONDS meant "usage limit or auth, not the PR's fault". That proxy worked
-while reviews took 4-13 minutes on Sonnet. It degrades on Opus, where runs are
-long enough that a transient API error twenty minutes in looks exactly like a
-PR that is genuinely too hard.
+SECONDS meant "usage limit or auth, not the PR's fault". Runs are long enough
+that a transient API error twenty minutes in looks exactly like a PR that is
+genuinely too hard.
 
 The execution log answers it directly, so use it where it is decisive and leave
 the clock as the fallback where it is not.
