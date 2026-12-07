@@ -63,7 +63,7 @@ env:
   DEFAULT_MODEL: claude-opus-5-5
   # Pinned, so a release reaches the queue only through a pull request. On a
   # bump, check the Lead still wakes on the fleet's task notification.
-  CLAUDE_CODE_VERSION: 2.1.321
+  CLAUDE_CODE_VERSION: 2.1.337
   # 0: every open pull request is eligible, most recent activity first.
   MAX_AGE_DAYS: 0
   # One pull request per run, so a run fits inside one dispatch interval.
