@@ -383,8 +383,12 @@ for public and private zones.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
   syncing, it drops one synced non-anchor outbound peer, in every zone.
-- **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
-  minute. An inbound peer that advertises `my_port` and answers a ping-back
+- **Promotion.** `gray_peerlist_housekeeping` skips a zone while
+  `needs_new_sync_connections` is true; otherwise it tests one random gray
+  entry a minute, promotes it on success, and calls `remove_from_peer_gray`
+  after one failed connect or handshake (`!check_connection_and_handshake_with_peer`).
+  Forbidden IPv6 gray entries (`is_forbidden_ipv6_address`) are removed
+  untested (`git grep -n remove_from_peer_gray src/p2p/net_node.inl`). An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
 - **Sharing.** `get_peerlist_head` with `anonymize` shuffles the whole white
   list, keeps `P2P_DEFAULT_PEERS_IN_HANDSHAKE`, and zeroes `last_seen`;
