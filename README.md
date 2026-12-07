@@ -4,9 +4,11 @@
 
 Automated security review of `monero-project/monero` pull requests. Created by the MAGIC Monero Fund, please [donate](https://donate.magicgrants.org/monero) to help support this effort.
 
-A GitHub runner fetches a new PR's head commit once every 30 minutes, has Claude read the diff against a
-Monero-specific skill, and files what it finds as an issue here. Notably, there is a 90 minute waiting period in case a developer is making rapid changes to their PR. Every finding
-is attacked by other agents for accuracy and reachability.
+Every 30 minutes a sweep takes the next pull request that needs a review, has Claude read the diff against a
+Monero-specific skill, and files what it finds as an issue here. The workflow's own schedule is off,
+because GitHub's scheduler proved unreliable, so the sweep must be dispatched from outside
+(`scripts/dispatch.sh`). A pull request already reviewed is reviewed again at a new head only once
+that head's commit is 90 minutes old. Every finding is attacked by other agents for accuracy and reachability.
 
 ## Run a review
 

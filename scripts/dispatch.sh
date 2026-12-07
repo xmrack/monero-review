@@ -2,9 +2,8 @@
 # Tell GitHub to review the next unreviewed Monero PR. One PR per run.
 #
 # The review runs on GitHub's runners and files an issue, exactly as a manual
-# `gh workflow run` does. This script only presses the button, because GitHub's
-# own scheduler has never fired for this repo -- see "the schedule" in the
-# README.
+# `gh workflow run` does. This script only presses the button: the workflow's
+# own schedule is off because GitHub's scheduler proved unreliable.
 #
 # This is one of two ways to drive the drip. The other is scripts/drip.sh, which
 # reviews on this machine and needs no credential but leaves results in
@@ -50,17 +49,10 @@ set -euo pipefail
 
 REPO=${REPO:-xmrack/monero-review}
 WORKFLOW=${WORKFLOW:-review.yml}
-# Sweeps run on Opus 5.5, matching DEFAULT_MODEL in the workflow. Passed
-# explicitly anyway: this script's whole job is to be the unattended driver,
-# and it should not silently change model because someone edited a default in
-# the workflow. Set MODEL=claude-sonnet-5-5 in the environment to run a cheap
-# sweep without touching either file.
-#
-# Cost: Opus is several times Sonnet's rate on this queue -- a $1.02 Sonnet
-# median against a $13.56 Opus review and an earlier ~$3.69 sample. At the
-# observed ~7 PRs/hour that is real money, so watch the telemetry footer on
-# the filed issues, and remember `gh variable set REVIEW_PAUSED --body 1`
-# stops sweeps without editing anything.
+# Passed explicitly, so the unattended driver does not change model when the
+# workflow's default does. MODEL must be one of the workflow's `model` options.
+# Cost is in each issue's telemetry footer; `gh variable set REVIEW_PAUSED
+# --body 1` stops sweeps without editing anything.
 MODEL=${MODEL:-claude-opus-5-5}
 TOKEN_FILE=${TOKEN_FILE:-$HOME/.config/monero-review.token}
 

@@ -41,10 +41,7 @@ gh workflow run review.yml --repo xmrack/monero-review -f pr=11155
 gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
 ```
 
-- The workflow file must be on `main`: `claude-code-action` logs "Skipping
-  action due to workflow validation" and exits 0 when it differs, so the run
-  then fails at `Assert the review pass produced a review`.
-- Both tiers get `Workflow` and five `Agent(...)` grants appended. Waiting
+- Both tiers get `Workflow` and six `Agent(...)` grants appended. Waiting
   needs `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`, or print mode kills the fleet
   after ten minutes. Measured on CLI 2.1.280: the Lead ends its turn and the
   workflow result arrives as a new turn. `TaskOutput` no longer exists.
