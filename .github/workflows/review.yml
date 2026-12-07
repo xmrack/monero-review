@@ -1244,11 +1244,11 @@ jobs:
 
       - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
 
-      # No GitHub tools, no network: the model writes review.md and the workflow
+      # No GitHub tools, no network: the model returns a report and the workflow
       # decides what happens to it. One step id for both tiers: later steps read its
       # execution log by it.
       - id: claude
-        # The CLI directly, not claude-code-action: the Lead writes the report in a
+        # The CLI directly, not claude-code-action: the Lead returns the report in a
         # second turn, after the fleet's notification, and the action stopped at the
         # first `result`. Output goes to $RUNNER_TEMP, never the log. The step fails
         # on a non-zero exit or a final `result` with is_error.
@@ -1273,7 +1273,9 @@ jobs:
         run: |
           set -uo pipefail
           out="$RUNNER_TEMP/claude-exec.jsonl"
-          rm -f "$out"
+          mkdir -p "$RUNNER_TEMP/private-state"
+          chmod 700 "$RUNNER_TEMP/private-state"
+          rm -f "$out" "$RUNNER_TEMP/private-state/rendered.md" "$RUNNER_TEMP/private-state/placed"
           echo "execution_file=$out" >> "$GITHUB_OUTPUT"
           effort=()
           [ -n "${EFFORT:-}" ] && effort=(--effort "$EFFORT")
@@ -1287,11 +1289,11 @@ jobs:
             --max-turns "$TURNS" \
             --allowedTools "$ALLOWED_TOOLS,$FLEET_EXTRA_TOOLS" \
             --disallowedTools "$DISALLOWED_TOOLS" \
+            --json-schema "$(cat "$RUNNER_TEMP/harness-scripts/report_schema.json")" \
             --output-format stream-json --verbose \
             < /dev/null > "$out" || rc=$?
           if ! /usr/bin/bash "$RUNNER_TEMP/harness-scripts/fingerprint.sh" check "$RUNNER_TEMP/exec.fp"; then
             touch "$RUNNER_TEMP/tampered"
-            rm -f review.md
             echo "::error::a file outside the workspace changed during the review; nothing is published"
             exit 1
           fi
@@ -1323,6 +1325,37 @@ jobs:
           PY
           if [ "$rc" -ne 0 ] || [ "$flagged" -ne 0 ]; then
             echo "::error::the review pass failed (exit $rc)"
+            exit 1
+          fi
+          # The report is the last final structured output, rendered outside the
+          # workspace, which every agent and sandboxed shell can write. Messages go to
+          # private-state: they name fields of a report that may be private.
+          python3 -I "$RUNNER_TEMP/harness-scripts/render_report.py" "$out" \
+            "$RUNNER_TEMP/private-state/rendered.md" \
+            2>> "$RUNNER_TEMP/private-state/render.log" || rm -f "$RUNNER_TEMP/private-state/rendered.md"
+
+      # review.md becomes the render or nothing, however the step above ended and
+      # whatever the run left in the workspace. `placed` tells the steps that file
+      # anything that it did.
+      - name: Place the rendered report
+        if: always()
+        run: |
+          set -uo pipefail
+          src="$RUNNER_TEMP/private-state/rendered.md"
+          /usr/bin/rm -f "$RUNNER_TEMP/private-state/placed"
+          /usr/bin/chmod u+rwx . 2>/dev/null || true
+          /usr/bin/rm -rf -- review.md 2>/dev/null || true
+          if [ -e review.md ] || [ -L review.md ]; then
+            touch "$RUNNER_TEMP/tampered"
+            echo "::error::review.md in the workspace could not be cleared; nothing is published"
+            exit 1
+          fi
+          [ ! -e "$RUNNER_TEMP/tampered" ] || exit 1
+          [ -f "$src" ] || exit 0
+          if /usr/bin/cp -- "$src" review.md && [ ! -L review.md ] && /usr/bin/cmp -s -- "$src" review.md; then
+            touch "$RUNNER_TEMP/private-state/placed"
+          else
+            /usr/bin/rm -rf -- review.md
             exit 1
           fi
 
@@ -1361,14 +1394,10 @@ jobs:
       # attempt is fast, so it is not charged; no deep run is charged.
       - name: Assert the review pass produced a review
         run: |
-          if [ ! -s review.md ]; then
-            echo "::error::the review pass reported success but wrote no review.md."
-            echo "The review did not actually run. Check the claude step's log:"
-            echo "a workflow-validation skip (this file differing from the"
-            echo "default branch's copy) does exactly this and still exits 0."
-            echo "In mode=deep, also check whether the Workflow tool was"
-            echo "granted: the deep recipe stops without writing a file when"
-            echo "it is missing, and says so in one line."
+          if [ ! -f review.md ] || [ -L review.md ] || [ ! -s review.md ]; then
+            echo "::error::the review pass returned no final report matching scripts/report_schema.json."
+            echo "The Lead returns status none when the Workflow tool is missing or the fleet"
+            echo "failed. The encrypted transcript holds the reason."
             exit 1
           fi
 
@@ -1410,11 +1439,8 @@ jobs:
             [ "$d" = "$HOME" ] || rm -rf "$d/.claude" 2>/dev/null || true
           done
           cp -r "$RUNNER_TEMP/harness-claude" .claude 2>/dev/null && chmod -R u+w .claude || true
-          # The gate's git tools can write files (`git log --output=`): put the
-          # report back afterwards.
-          rm -f "$RUNNER_TEMP/private-state/review.md"
-          [ -f review.md ] && cp review.md "$RUNNER_TEMP/private-state/review.md"
-          if [ -s review.md ] && [ -f "$gate" ] && [ -n "${CLAUDE_CLI:-}" ] && [ -d .claude ]; then
+          placed="$RUNNER_TEMP/private-state/placed"
+          if [ -e "$placed" ] && [ -s review.md ] && [ -f "$gate" ] && [ -n "${CLAUDE_CLI:-}" ] && [ -d .claude ]; then
             prompt=$(cat "$gate"; echo; python3 -I "$RUNNER_TEMP"/harness-scripts/disclosure.py --severe review.md \
               | sed 's/^/- /'; echo "(end of list)")
             # Each attempt gets what is left of 45 minutes, so the step never
@@ -1444,8 +1470,16 @@ jobs:
                 --verdict "$RUNNER_TEMP/private-state/verdict.json" review.md && break
             done
           fi
-          rm -f review.md
-          [ -f "$RUNNER_TEMP/private-state/review.md" ] && cp "$RUNNER_TEMP/private-state/review.md" review.md
+          # The gate's git tools can write files (`git log --output=`): put the
+          # render back, or publish nothing.
+          /usr/bin/rm -rf -- review.md 2>/dev/null || true
+          if [ -e "$placed" ]; then
+            if [ -e review.md ] || [ -L review.md ] \
+              || ! /usr/bin/cp -- "$RUNNER_TEMP/private-state/rendered.md" review.md \
+              || ! /usr/bin/cmp -s -- "$RUNNER_TEMP/private-state/rendered.md" review.md; then
+              /usr/bin/rm -f "$placed"
+            fi
+          fi
           exit 0
 
       # Open private issues' pull request numbers and CRITICAL or HIGH findings, so a
@@ -1502,7 +1536,7 @@ jobs:
           PR_NUMBER: ${{ matrix.pr }}
         run: |
           set -euo pipefail
-          [ -s review.md ] || exit 0
+          [ -s review.md ] && [ -e "$RUNNER_TEMP/private-state/placed" ] || exit 0
           # Outside the workspace, where neither the pull request nor the model can plant
           # one. Messages go to the transcript: they would mark a private run.
           mkdir -p "$RUNNER_TEMP/updates" "$RUNNER_TEMP/private-state"
@@ -1594,9 +1628,9 @@ jobs:
           # error. Optional on older stamps.
           pub=$(num published)
           merg=$(num merged)
-          # The headings actually written, counted here: the stamp is typed by
-          # the model, and a dropped or mis-spelled heading leaves its numbers
-          # balanced while the issue loses a finding and its label.
+          # The headings actually written, counted here: the stamp's numbers are
+          # the model's, and they can balance while the report carries fewer
+          # findings than they claim.
           headings=$(python3 -I "$RUNNER_TEMP"/harness-scripts/labels.py --count review.md 2>/dev/null || echo unreadable)
           # The stamp is the last line of the report, above the telemetry
           # footer `Append run telemetry` adds after a `---` rule. A file cut
@@ -1608,7 +1642,8 @@ jobs:
           if [ -s PR_PRIOR.json ]; then
             prior_n=$(jq 'length' PR_PRIOR.json 2>/dev/null || echo 0)
             for i in $(jq -r '.[].issue' PR_PRIOR.json 2>/dev/null | sort -u); do
-              awk '/^## Earlier findings/{f=1;next} /^## /{f=0} f' review.md | grep -q "#$i\b" \
+              awk '/^## Earlier findings/{f=1;next} /^## /{f=0} f' review.md \
+                | grep -qE "^- \*\*[A-Za-z ]+\*\* · \`#$i\` · " \
                 || prior_missing="$prior_missing #$i"
             done
           fi
@@ -1869,8 +1904,8 @@ jobs:
           printf '<sub>%s, of %s open upstream PR(s) when this run started.</sub>\n' \
             "$line" "$OPEN" >> review.md
 
-      # The issue is the dedup marker. A non-empty review.md and a publishable state
-      # guard it, so a run that wrote a good report and then died still publishes.
+      # The issue is the dedup marker. A placed, non-empty review.md and a publishable
+      # state guard it.
       - name: Publish findings
         if: always()
         env:
@@ -1890,7 +1925,7 @@ jobs:
           # HEAD_SHA is unset if the fetch step never ran; always() gets us here
           # anyway, and -u would abort with a confusing error.
           SHA=${HEAD_SHA:-unknown}
-          if [ ! -s review.md ]; then
+          if [ ! -s review.md ] || [ ! -e "$RUNNER_TEMP/private-state/placed" ]; then
             echo "No review produced for $UPSTREAM#${{ matrix.pr }} @ \`$SHA\` -- see logs." \
               >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -1924,7 +1959,8 @@ jobs:
               -e 's|`?\bPR_SUBMODULES\.md(:[0-9,-]+)?`?|the submodule bump record|g' \
               -e 's|`?\bRUST_DEPS\.md(:[0-9,-]+)?`?|the pinned Rust dependency record|g' \
               -e 's|`?\bTOOLING\.md(:[0-9,-]+)?`?|the tool list for this run|g' \
-              -e 's|`?\bdeps-include/|`/usr/include/|g' \
+              -e 's|`\bdeps-include/|`/usr/include/|g' \
+              -e 's|\bdeps-include/|/usr/include/|g' \
               review.md
             echo "rewrote $leaked reference(s) to harness files the reader cannot open"
           fi

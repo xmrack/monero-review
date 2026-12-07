@@ -58,6 +58,24 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
 
 ## Report format
 
+- The Lead returns the report as structured output (`--json-schema
+  scripts/report_schema.json`). `scripts/render_report.py` renders the last
+  `final` result outside the workspace, and a step that always runs makes the
+  workspace's `review.md` that render or nothing, so a file an agent or a
+  sandboxed shell left there is never published, however the review pass
+  ended. Every heading, severity, status, locator line and stamp comes from an
+  enum, integer or pattern field; prose lands mid-line with breaks folded and
+  HTML comments broken. `scripts/test_render_report.py` checks the parsers
+  read back the fields, with their markup injected into every text field,
+  before and after `neutralise.py`. That script changes a link's or tag's
+  opening characters and nothing after them, so one field cannot close what
+  another opened and take the harness's text between them. Measured on CLI 2.1.337: the CLI demands a
+  structured output at every turn end, so the Lead returns
+  `{"status": "waiting"}` after dispatching the fleet; a refused output is
+  sent back to it to correct, naming each field, and the fifth refusal
+  fails the run. The renderer's own refusal gets no retry and loses the
+  review, so beyond the schema it refuses only a `final` with no report. The
+  fields are still the Lead's claims.
 - Section order is a contract with `scripts/labels.py`, which counts
   `### [SEVERITY]` headings until `## Refuted`. Anything carrying a bracketed
   severity stays above it; ungraded sections stay below, which is why the
@@ -87,8 +105,9 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
   broken identities. `published + fixedOnMaster + merged = confirmed` makes
   the merge stage auditable. `deferred` stamps only unclaimed observations
   because the harness publishes that number as never settled.
-- A failed run writes no `review.md`: a file explaining the failure has no
-  severity heading and would be filed as a clean review.
+- A failed run returns `none` and no `review.md` is written: a report
+  explaining the failure has no severity heading and would be filed as a clean
+  review.
 - Disclosure: the repository, run logs and artifacts are public. A report that
   says it is about a critical fix leaks the moment it is copied, even from the
   private repository. A fix on master is not a fix in a release.

@@ -769,6 +769,7 @@ RC=0
     --model "$MODEL" ${EFFORT_ARG[@]+"${EFFORT_ARG[@]}"} \
     --max-turns "$TURNS" \
     --permission-mode default --setting-sources project \
+    --json-schema "$(cat "$HERE/scripts/report_schema.json")" \
     --output-format stream-json --verbose --allowedTools "$TOOLS" \
     --disallowedTools "$DENY" < /dev/null > "$EXEC" ) || RC=$?
 echo "==> execution log: $EXEC"
@@ -805,8 +806,10 @@ if [ "$RC" -ne 0 ] || [ "$RESULT_OK" != 1 ]; then
   exit 1
 fi
 
-if [ ! -s "$CACHE/review.md" ]; then
-  echo "!! no review.md produced" >&2
+# The report is the last final structured output, as in CI; a review.md the
+# model wrote is discarded.
+if ! python3 -I "$HERE/scripts/render_report.py" "$EXEC" "$CACHE/review.md"; then
+  echo "!! no final report matching scripts/report_schema.json" >&2
   exit 1
 fi
 
@@ -842,7 +845,7 @@ DEFER=$(num deferred)
 # error -- a disagreeing one is.
 ANGLES=$(num angles); ANGLES=${ANGLES:-3}
 PROF=$(printf '%s' "$STAMP" | sed -n 's/.*[[:space:]]profile=\([a-z]\{1,\}\).*/\1/p')
-# The stamp is written by the model. The execution log is the independent
+# The stamp's numbers are the model's. The execution log is the independent
 # record that the fleet it describes was ever dispatched.
 # Only an assistant tool_use block counts, as in the workflow: the init record
 # lists every agent on disk, so a plain grep for the names matches every run.

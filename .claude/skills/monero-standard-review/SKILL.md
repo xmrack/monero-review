@@ -33,7 +33,7 @@ There is one job. Read its recipe and follow it as written:
 
 ## Environment and paths (use verbatim)
 
-- [REPORT SPEC -- the shape of `review.md`](.claude/specs/report-spec.md).
+- [REPORT SPEC -- the fields of the report](.claude/specs/report-spec.md).
   Shared by both tiers; use its `standard` column.
 - [HOUSE STYLE -- how the prose is written](.claude/references/writing.md).
   Read it with the REPORT SPEC: that one is the structure, this one is the

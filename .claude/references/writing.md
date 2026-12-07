@@ -96,7 +96,7 @@ five excluded files: that is a list, not a sentence with semicolons.
 | never write | write |
 | --- | --- |
 | unit, cell, lens | the files, the area, "what was read for" |
-| angle, verifier, the panel | the plain count: `2/2 angles agreed` on the locator line, and nothing else |
+| angle, verifier, the panel | nothing: the harness writes each site's vote on its locator line from `agreed` |
 | seam pass, round two, re-look, advocate | say the gap in plain words: "nothing looked across the two areas" |
 | mapper, merger, the Lead | the passive is better than naming a robot |
 | `coverage.unaccounted` is empty, `seamPassApplicable` false | "every changed file is accounted for", "no pass looked across areas" |
@@ -185,25 +185,13 @@ problem. A hyphen inside a name or a flag (`--enable-multisig-experimental`,
 
 # One paragraph is one line
 
-Do not hard-wrap prose in `review.md`. A paragraph is a single long line,
-however long that is. GitHub renders a single newline in an issue body as a
-line break, so a newline in your prose is a DELIBERATE BREAK. Use one only:
+Each text field of the report is one paragraph on one line. The harness folds
+any line break you put in a field into a space, and adds every break the layout
+needs itself. So never put a list, a heading or a table inside a field.
 
-- between `**Impact.**` and the `**Needs:**` line that follows it;
-- between the locator lines of a merged finding, one site per line;
-- between list items, table rows, and the header's three lines.
+THE SPEC FILES AND THIS ONE ARE WRAPPED AT 78 COLUMNS. Do not copy that.
 
-Everything else is one line per paragraph, with a blank line between
-paragraphs: the summary, each labelled block of a finding, a refuted entry's
-explanation, a Coverage paragraph.
-
-THE SPEC FILES AND THIS ONE ARE WRAPPED AT 78 COLUMNS. Do not copy that. The
-template blocks show the shape of the report, not the shape of its lines.
-
-Code fences, tables and the coverage stamp are unaffected: their line breaks are
-structural.
-
-# The pass to run before you write the file
+# The pass to run before you return the report
 
 Do these six things, in this order, over what you are about to write:
 
@@ -214,9 +202,8 @@ Do these six things, in this order, over what you are about to write:
 3. **Turn every passive into an active** unless you truly do not know who acts.
    In a finding, if you do not know who acts, that is a gap in the finding.
 4. **Grep your own draft three times.** First for our jargon: unit, cell,
-   lens, angle, seam, candidate, mapper, `coverage.`. Each hit outside the
-   locator line's `angles agreed` and the stamps is a fact you have not yet
-   translated. Then for `PR_`, `RUST_DEPS`, `TOOLING`,
+   lens, angle, seam, candidate, mapper, `coverage.`. Each hit in a text field
+   is a fact you have not yet translated. Then for `PR_`, `RUST_DEPS`, `TOOLING`,
    `rust-deps/`, `deps-include/` and `review.md`. Each hit is a citation the
    reader cannot open; the table under *Our files never reach the reader
    either* says what to put there instead. Then for the em dash and the en
@@ -226,8 +213,7 @@ Do these six things, in this order, over what you are about to write:
    maintainer who has not read the finding act on it? It names a file, a
    function, and a change. If it names a principle instead, it is not
    a fix yet.
-6. **Unwrap every paragraph.** Each one is a single line before you save the
-   file. Any newline still inside prose is a break you meant. Check nothing
-   else changed while doing it.
+6. **Unwrap every paragraph.** Each text field is a single line. Check
+   nothing else changed while doing it.
 
 The report is finished when cutting anything else would remove a fact.

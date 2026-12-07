@@ -112,8 +112,11 @@ def fixed_entries(text):
             end = heads[i + 1].start() if i + 1 < len(heads) else len(body)
             was = FIXED_WAS.search(head.group(1))
             block = body[head.end():end]
+            # The fixing commits follow the entry's last `Fixed by`. Hex in the
+            # prose before it is not a citation.
+            cited = block[max(block.rfind("Fixed by "), 0):]
             entries.append((was.group(1).upper() if was else None,
-                            [h.lower() for h in SHA.findall(block)],
+                            [h.lower() for h in SHA.findall(cited)],
                             LOCATOR_PATH.findall(block)))
     return entries
 
