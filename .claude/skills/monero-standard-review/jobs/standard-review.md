@@ -79,7 +79,8 @@ JSON-encoded string.
 
 `PR_NUMSTAT.txt` holds `<changed lines><TAB><path>` per file. Pass the sum as
 `changedLines` and the pairs as `lineCounts`. `PR_PRIOR.json` holds the
-findings earlier reviews of this pull request published at older heads. Pass
+findings earlier reviews of this pull request published at older heads that
+no later review settled. Pass
 the array exactly as it is; the report must account for every entry the
 workflow returns in `priorFindings`.
 

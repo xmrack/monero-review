@@ -102,6 +102,15 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
   review reads is untrusted and the job that edits this repository must see
   only a small quotable claim. A stale reference claim sends the next review
   past the place a bug lives.
+- Earlier findings are those no later review settled. `## Earlier findings`
+  bullets name the issue and the exact heading, so `prior_findings.py` drops a
+  MEDIUM or LOW finding a newer review listed as Fixed, Does not hold, Refuted
+  now or Still holds. Those statuses are report text a prompt-injected Lead
+  could write, so a CRITICAL or HIGH is read again at every head until a human
+  closes its issue. Measured over 273 pull requests with two or more open
+  reviews: 362 entries handed over, at most 26 on one, where the old rule,
+  every title capped at 18, handed over 608 and cut 52 unsettled ones on 8
+  pull requests. The cap is now 60, after sorting by severity, as a guard.
 
 ## Finding standard
 
