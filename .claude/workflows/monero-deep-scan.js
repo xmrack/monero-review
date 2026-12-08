@@ -561,6 +561,27 @@ const CHANGED = Array.isArray(a.changedFiles) ? a.changedFiles.filter((f) => f &
 // should cost money, not coverage.
 const PROFILE = a.profile === 'standard' ? 'standard' : 'deep'
 const BOUNDED = PROFILE === 'standard'
+// The harness's STRATEGIC_MODEL, which PR_CONTEXT.md names for pull requests by
+// MONERO_DEVELOPERS: it decides the verdicts (Verify, Re-look, Recheck on
+// master), at effort high, its own starting point. Only a top-tier model is
+// taken; the harness checks the log for what the Lead passed.
+const strategicArg = typeof a.strategicModel === 'string'
+  ? a.strategicModel.replace(/^\s*Strategic model:/i, '').trim() : ''
+const STRATEGIC = /^claude-(?:mythos|fable|opus)(?:-[0-9]+)+$/.test(strategicArg) ? strategicArg : null
+if (a.strategicModel && !STRATEGIC && !/^none$/i.test(strategicArg)) log('strategic model not taken: ' + String(a.strategicModel).slice(0, 60))
+let strategicMissed = 0
+// A call the strategic model does not answer is asked of the session's model,
+// so no vote is lost to it. `plain` is for a second asking, which never goes
+// back to the strategic model.
+const decide = async (prompt, opts, plain) => {
+  if (STRATEGIC && !plain) {
+    const r = await agent(prompt, { ...opts, model: STRATEGIC, effort: 'high' })
+    if (r !== null) return r
+    strategicMissed++
+    log(opts.label + ': no answer from the strategic model; asking the session model')
+  }
+  return agent(prompt, opts)
+}
 // Scale to the change. A two-file diff does not need eight units and three
 // lenses each; the cap the recipe passes is a ceiling, not a target. Medium
 // carries a lower ceiling because its whole premise is a bounded fan-out.
@@ -1933,7 +1954,7 @@ if (!candidates.length) {
 
 phase('Verify')
 
-const verifyAngle = (c, angle) => agent(
+const verifyAngle = (c, angle, plain) => decide(
     [CONTEXT, '',
      'Try to take ONE candidate apart. If you cannot, it stands.',
      // The verifier prompt tells the agent its dispatch names the whole panel,
@@ -2010,6 +2031,7 @@ const verifyAngle = (c, angle) => agent(
     ].join('\n'),
     { label: 'verify:' + c.id + '/' + angle, phase: 'Verify', ...EFFORT,
       schema: angle === 'REACHABILITY' ? REACH_VERDICT_SCHEMA : VERDICT_SCHEMA, agentType: 'monero-verifier' },
+    plain,
   )
 
 // A missing or untraced vote is asked once more before the panel is counted.
@@ -2022,7 +2044,7 @@ const judged = await parallel(candidates.map((c) => () =>
     const again = first.map((v, i) => (counts(v) ? -1 : i)).filter((i) => i >= 0)
     if (!again.length) return first
     anglesRetried += again.length
-    const second = await parallel(again.map((i) => () => verifyAngle(c, anglesFor(c)[i])))
+    const second = await parallel(again.map((i) => () => verifyAngle(c, anglesFor(c)[i], true)))
     const votes = first.slice()
     again.forEach((i, k) => { if (counts(second[k])) votes[i] = second[k] })
     return votes
@@ -2145,7 +2167,7 @@ const marginal = results.filter((r) => r.outcome === 'refuted' && r.cast === ANG
                                        r.agreeing === 1 && r.rejecting === ANGLES.length - 1)
 if (marginal.length) log(marginal.length + ' candidate(s) were one vote short; re-looking at those')
 
-const advocated = await parallel(marginal.map((r) => () => agent(
+const advocated = await parallel(marginal.map((r) => () => decide(
   [CONTEXT, '',
    'A candidate was rejected ' + r.rejecting + '-to-' + r.agreeing + ' by the panel.',
    'Your job is the opposite of the usual:',
@@ -2485,7 +2507,7 @@ if (MASTER && findings.length) {
   const sitesOf = (f) => f.merged
     ? f.merged.sites.map((m) => ({ ...m, ...(holds.find((h) => h.candidate.id === m.id) || {}).candidate, id: m.id }))
     : [f.candidate]
-  const recheck = (f, tag) => agent(
+  const recheck = (f, tag) => decide(
     [CONTEXT, '',
      'This pull request is merged. A panel confirmed the finding below on its head.',
      'Decide, for each site, whether the defect still holds on upstream master,',
@@ -2588,6 +2610,7 @@ const findingIdOf = (cid) => {
   return m ? m.id : null
 }
 
+if (STRATEGIC) log('strategic model: ' + strategicMissed + ' call(s) answered by the session model instead')
 return {
   priorFindings: priorAccount(findingIdOf),
   findings, fixedOnMaster, refuted, unverified, refactorDrift: driftPublished,

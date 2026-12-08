@@ -9,7 +9,7 @@ on:
         default: sweep
         type: string
       model:
-        description: "Model. `auto` is DEFAULT_MODEL, the same model on both tiers."
+        description: "Model. `auto` is DEFAULT_MODEL on both tiers, with STRATEGIC_MODEL for MONERO_DEVELOPERS; a pinned model runs alone."
         required: false
         default: auto
         type: choice
@@ -61,6 +61,11 @@ env:
   # Both tiers run this model; they differ in fleet width. Read the cost of a new
   # model from the issue footers.
   DEFAULT_MODEL: claude-opus-5-5
+  # For pull requests by MONERO_DEVELOPERS, where a verdict is decided: the
+  # fleet's Verify, Re-look and Recheck-on-master agents and the disclosure
+  # gate's first attempt. Not when the dispatch pins a model. Empty, or the same
+  # as DEFAULT_MODEL, turns it off.
+  STRATEGIC_MODEL: claude-mythos-5-2
   # Pinned, so a release reaches the queue only through a pull request. On a
   # bump, check the Lead still wakes on the fleet's task notification.
   CLAUDE_CODE_VERSION: 2.1.337
@@ -512,8 +517,10 @@ jobs:
 
       # The title and body are the author's text: fenced as untrusted.
       - name: Fetch PR description
+        id: context
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WANT_MODEL: ${{ inputs.model }}
         run: |
           # pipefail: a failed `gh api` must fail the step, not leave an empty fence.
           set -euo pipefail
@@ -537,6 +544,15 @@ jobs:
               [ "${author,,}" = "${d,,}" ] && dev=yes
             done
             echo "Monero developer: $dev"
+            # The listed logins only, not every member, and not the review's own model.
+            strategic=none
+            for d in $MONERO_DEVELOPERS; do
+              [ "${author,,}" = "${d,,}" ] && [ -n "${STRATEGIC_MODEL:-}" ] &&
+                [ "$STRATEGIC_MODEL" != "${DEFAULT_MODEL:-}" ] && strategic=$STRATEGIC_MODEL
+            done
+            case "${WANT_MODEL:-auto}" in auto) ;; *) strategic=none ;; esac
+            echo "strategic=${strategic#none}" >> "$GITHUB_OUTPUT"
+            echo "Strategic model: $strategic"
             echo "PR state: $PR_STATE"
             [ -n "${MASTER_SHA:-}" ] && echo "Upstream master: origin/master @ $MASTER_SHA"
             [ -n "${BEHIND:-}" ] && echo "Base commits since this PR's merge-base: $BEHIND"
@@ -552,7 +568,7 @@ jobs:
             # that looks like either marker before it goes in.
             jq -r '"# \(.title)\n\n\(.body // "(no description)")"' "$RUNNER_TEMP/pr-meta.json" \
               | sed 's/-\{3,\} *\(BEGIN\|END\) AUTHOR-SUPPLIED TEXT *-\{3,\}/[marker stripped]/g' \
-              | sed -E 's/^[[:space:]>*_`#-]*(Pull request|Opened by|Author association|Monero developer|PR state|Upstream master|Base commits since|Test merge with|Latest release)[[:space:]*_`]*[^:]*:/[harness field stripped]:/I'
+              | sed -E 's/^[^[:alnum:]]*(Pull[^[:alnum:]:]+request|Opened[^[:alnum:]:]+by|Author[^[:alnum:]:]+association|Monero[^[:alnum:]:]+developer|Strategic[^[:alnum:]:]+model|PR[^[:alnum:]:]+state|Upstream[^[:alnum:]:]+master|Base[^[:alnum:]:]+commits[^[:alnum:]:]+since|Test[^[:alnum:]:]+merge[^[:alnum:]:]+with|Latest[^[:alnum:]:]+release)[[:space:]*_`]*[^:]*:/[harness field stripped]:/I'
             # The second sed: the lines above the fence are the harness's, and
             # `Monero developer: yes` decides whether a review goes private. An
             # author who types that line into their own description, however
@@ -1412,6 +1428,7 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           MODEL: ${{ steps.route.outputs.model }}
+          STRATEGIC: ${{ steps.context.outputs.strategic }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
         run: |
           set -uo pipefail
@@ -1446,14 +1463,20 @@ jobs:
             # Each attempt gets what is left of 45 minutes, so the step never
             # reaches its own timeout: a timed-out step is visible in public.
             deadline=$((SECONDS + 45 * 60))
-            for wait in 0 60 240; do
+            # The strategic model first, when there is one, as an extra attempt with at
+            # most half the time; the review's model keeps its three.
+            waits="0 60 240"
+            model=${MODEL:-claude-opus-5-5}
+            if [ -n "${STRATEGIC:-}" ]; then waits="0 $waits"; model=$STRATEGIC; fi
+            for wait in $waits; do
               left=$((deadline - SECONDS - wait))
               [ "$left" -gt 300 ] || break
               sleep "$wait"
+              [ "$model" != "${STRATEGIC:-}" ] || left=$((left / 2))
               timeout -k 30 "$left" "$CLAUDE_CLI" -p "$prompt" \
                 --settings "$CLAUDE_SANDBOX_SETTINGS" \
                 --permission-mode default --setting-sources project \
-                --model "${MODEL:-claude-opus-5-5}" --effort high \
+                --model "$model" --effort high \
                 --max-turns 60 \
                 --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git show:*),Bash(git log:*),Bash(git grep:*),Bash(git merge-base:*),Bash(git rev-parse:*),Bash(git cat-file:*),Bash(git ls-tree:*),Bash(git describe:*)" \
                 --disallowedTools "Write,Edit,$DISALLOWED_TOOLS" \
@@ -1462,12 +1485,14 @@ jobs:
               /usr/bin/bash "$RUNNER_TEMP/harness-scripts/fingerprint.sh" check "$RUNNER_TEMP/exec.fp" || tampered
               python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("result") or "")' \
                 "$RUNNER_TEMP/private-state/gate.json" > "$RUNNER_TEMP/private-state/verdict.json" 2>/dev/null || true
-              # An answer, usable or not, is final: ask again only when the
-              # run itself failed.
-              python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d.get("is_error") or d.get("subtype") != "success")' \
-                "$RUNNER_TEMP/private-state/gate.json" 2>/dev/null && break
               python3 -I "$RUNNER_TEMP"/harness-scripts/disclosure.py --check \
                 --verdict "$RUNNER_TEMP/private-state/verdict.json" review.md && break
+              # The review's model: an answer, usable or not, is final; ask again only
+              # when the run itself failed. The strategic model's stands only if usable.
+              [ "$model" = "${STRATEGIC:-}" ] ||
+                ! python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d.get("is_error") or d.get("subtype") != "success")' \
+                "$RUNNER_TEMP/private-state/gate.json" 2>/dev/null || break
+              model=${MODEL:-claude-opus-5-5}
             done
           fi
           # The gate's git tools can write files (`git log --output=`): put the
@@ -1591,6 +1616,9 @@ jobs:
           TIER: ${{ steps.route.outputs.tier }}
           # Independent evidence that the fleet ran.
           PASS1_EXEC: ${{ env.PASS1_EXEC }}
+          EXEC: ${{ steps.claude.outputs.execution_file }}
+          STRATEGIC: ${{ steps.context.outputs.strategic }}
+          MODEL: ${{ steps.route.outputs.model }}
         run: |
           set -euo pipefail
           if [ ! -s review.md ]; then
@@ -1842,6 +1870,69 @@ jobs:
             # block returns 1 and `set -e` takes the whole step down.
             if [ -n "$defer" ] && [ "$defer" != "0" ]; then
               note="$note $defer observation(s) one researcher handed to another were never settled by anyone; the report names them under Not covered."
+            fi
+          fi
+
+          # The Lead passes the strategic model on, so the protected log is checked for
+          # what it passed and what served the run: the model due, and no other
+          # top-tier model than the review's. Verdicts are decided only where there
+          # were candidates. Below the report's footer and in the note.
+          read -r ran other passed < <(python3 -I - "${EXEC:-}" "${STRATEGIC:-${STRATEGIC_MODEL:-}}" "${MODEL:-${DEFAULT_MODEL:-}}" "${STRATEGIC:-}" <<'PY' 2>/dev/null || true
+          import json, re, sys
+          name = lambda m: m if re.fullmatch(r"[a-z0-9.-]{1,60}", m) else "an-unrecognised-value"
+          used, bad = set(), set()
+          want, model, due = sys.argv[2:5]
+          for line in open(sys.argv[1], errors="replace"):
+              try:
+                  e = json.loads(line)
+              except ValueError:
+                  continue
+              if not isinstance(e, dict):
+                  continue
+              if e.get("type") == "result" and isinstance(e.get("modelUsage"), dict):
+                  used |= set(e["modelUsage"])
+              if e.get("type") != "assistant" or e.get("parent_tool_use_id"):
+                  continue
+              for b in (e.get("message") or {}).get("content") or []:
+                  if not (isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") == "Workflow"):
+                      continue
+                  i = b.get("input") if isinstance(b.get("input"), dict) else {}
+                  if "deep-scan" not in str(i.get("name", "")) + str(i.get("scriptPath", "")):
+                      continue
+                  a = i.get("args")
+                  if isinstance(a, str):
+                      try:
+                          a = json.loads(a)
+                      except ValueError:
+                          a = {}
+                  v = a.get("strategicModel") if isinstance(a, dict) else None
+                  v = re.sub(r"^\s*Strategic model:", "", v, flags=re.I).strip() if isinstance(v, str) else ""
+                  v = "" if v.lower() == "none" else v
+                  if v != due:
+                      bad.add(name(v) if v else "nothing")
+          other = sorted(name(m) for m in used if m not in (want, model) and re.match(r"claude-(?:mythos|fable|opus)-", m))
+          print("yes" if want and want in used else "no", ",".join(other) or "-", ",".join(sorted(bad)) or "-")
+          PY
+          ) || true
+          snote=
+          if [ -n "${STRATEGIC:-}" ] && [ -n "$cands" ] && [ "$cands" != 0 ] && [ "${ran:-}" = no ]; then
+            snote="$snote $STRATEGIC was due to decide the verdicts and did not run; the review's model decided them."
+          elif [ -z "${STRATEGIC:-}" ] && [ "${ran:-}" = yes ] && [ "${STRATEGIC_MODEL:-}" != "${MODEL:-${DEFAULT_MODEL:-}}" ]; then
+            snote="$snote $STRATEGIC_MODEL ran on a pull request it was not due for."
+          fi
+          if [ -n "${passed:-}" ] && [ "$passed" != - ]; then
+            passed=${passed//,/, }
+            snote="$snote The review asked for ${passed//an-unrecognised-value/an unrecognised value} as its strategic model where ${STRATEGIC:-none} was due."
+          fi
+          if [ -n "${other:-}" ] && [ "$other" != - ]; then
+            snote="$snote The run was also served by ${other//,/, }, which is neither the review's model nor the one due."
+          fi
+          if [ -n "$snote" ]; then
+            note="$note$snote"
+            # Beside the footer, so a reader sees it on either route.
+            if [ -L review.md ] || ! { grep -qx -- '---' review.md || printf '\n\n---\n' >> review.md; } ||
+               ! printf '<sub>%s</sub>\n' "${snote# }" >> review.md; then
+              state=unverified
             fi
           fi
 

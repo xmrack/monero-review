@@ -341,9 +341,9 @@ def main():
             if scope != "run":
                 piece += f" [{scope}]"
             bits.append(piece)
-            # A run served by more than one model is worth seeing: it means a
-            # fallback happened, and the tier's cost and depth are then not
-            # what the tier table says they are.
+            # A run served by more than one model is worth seeing: a fallback
+            # happened or STRATEGIC_MODEL decided the verdicts, and the tier's
+            # cost and depth are then not what the tier table says they are.
             if len(whole["models"]) > 1:
                 bits.append("served by " + ", ".join(f"`{m}`" for m in whole["models"]))
 
