@@ -906,12 +906,19 @@ jobs:
       # says what became of each finding instead of starting from nothing.
       # Context: an empty list on any failure.
       - name: Fetch earlier findings
+        id: earlier
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 -I "$RUNNER_TEMP/harness-scripts/prior_findings.py" \
             "$GITHUB_REPOSITORY" "${{ matrix.pr }}" "$HEAD_SHA" > PR_PRIOR.json || echo '[]' > PR_PRIOR.json
           echo "earlier findings: $(jq length PR_PRIOR.json)"
+          # For the summary; left out when it cannot be read. This repository only:
+          # the Publish step adds the private one's, on the private route.
+          reviews=$(python3 -I "$RUNNER_TEMP/harness-scripts/prior_findings.py" --count \
+            "$GITHUB_REPOSITORY" "${{ matrix.pr }}" 2>/dev/null) || reviews=
+          echo "reviews=$reviews" >> "$GITHUB_OUTPUT"
+          echo "earlier reviews: ${reviews:-unknown}"
 
       # Rust dependencies pinned by git revision (monero-oxide), which are neither
       # submodules nor vendored. Non-fatal; RUST_DEPS.md says what landed. The URL
@@ -1274,6 +1281,7 @@ jobs:
           MODEL: ${{ steps.route.outputs.model }}
           EFFORT: ${{ steps.route.outputs.effort }}
           TURNS: ${{ steps.route.outputs.turns }}
+          EARLIER_REVIEWS: ${{ steps.earlier.outputs.reviews }}
           # Deep only: wait out a usage limit instead of failing (print mode does not
           # retry a subscription 429). The wait counts against timeout-minutes. A sweep
           # fails fast and the next tick retries.
@@ -1347,7 +1355,7 @@ jobs:
           # workspace, which every agent and sandboxed shell can write. Messages go to
           # private-state: they name fields of a report that may be private.
           python3 -I "$RUNNER_TEMP/harness-scripts/render_report.py" "$out" \
-            "$RUNNER_TEMP/private-state/rendered.md" \
+            "$RUNNER_TEMP/private-state/rendered.md" "${EARLIER_REVIEWS:-}" \
             2>> "$RUNNER_TEMP/private-state/render.log" || rm -f "$RUNNER_TEMP/private-state/rendered.md"
 
       # review.md becomes the render or nothing, however the step above ended and
@@ -2010,6 +2018,7 @@ jobs:
           # paste it into review.md, which this step would otherwise publish.
           # Secrets are masked in the log, not in an issue body.
           OAUTH_CANARY: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          EARLIER_REVIEWS: ${{ steps.earlier.outputs.reviews }}
         run: |
           set -euo pipefail
           [ ! -e "$RUNNER_TEMP/tampered" ] || exit 1
@@ -2124,6 +2133,20 @@ jobs:
             python3 -I "$RUNNER_TEMP"/harness-scripts/neutralise.py "$1" "$UPSTREAM" \
               --verify "$2" >/dev/null 2>&1
           }
+          # A private body's earlier-review count adds the private repository's
+          # reviews, or the line goes. Silent: a public log must not show them.
+          recount() {
+            local n=
+            if [ -n "${EARLIER_REVIEWS:-}" ] && n=$(GH_TOKEN="$DISCLOSURE_TOKEN" python3 -I \
+                "$RUNNER_TEMP"/harness-scripts/prior_findings.py --count --any-author \
+                "$DISCLOSURE_REPO" "${{ matrix.pr }}" 2>/dev/null); then
+              n=$(( 10#$EARLIER_REVIEWS + 10#$n ))
+            else
+              n=
+            fi
+            python3 -I "$RUNNER_TEMP"/harness-scripts/render_report.py --earlier-reviews "$n" "$1" \
+              >/dev/null 2>&1 || true
+          }
 
           # The review pass's own credential, pasted into the report. That is
           # a prompt injection that worked, so it is charged to the PR as a
@@ -2152,6 +2175,7 @@ jobs:
                 cat "$RUNNER_TEMP/private-state/verification.txt" 2>/dev/null || true
                 echo '```'
               } > "$RUNNER_TEMP/private-state/body.md" 2>/dev/null || true
+              recount "$RUNNER_TEMP/private-state/body.md"
               fit "$RUNNER_TEMP/private-state/body.md" || true
               GH_TOKEN="$DISCLOSURE_TOKEN" settle "$RUNNER_TEMP/private-state/body.md" "$DISCLOSURE_REPO" &&
               GH_TOKEN="$DISCLOSURE_TOKEN" create --repo "$DISCLOSURE_REPO" \
@@ -2184,6 +2208,7 @@ jobs:
               echo
               python3 -I "$RUNNER_TEMP"/harness-scripts/disclosure.py --strip review.md
             } > "$RUNNER_TEMP/private-state/body.md" || fail publish-failed
+            recount "$RUNNER_TEMP/private-state/body.md"
           else
             repo="$GITHUB_REPOSITORY"
             # A marker is the reviewer's own claim of live code or a

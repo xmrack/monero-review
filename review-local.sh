@@ -698,6 +698,9 @@ cat "$CACHE/RUST_FILES.txt" >> "$CACHE/PR_NUMSTAT.txt" 2>/dev/null || true
 GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" \
   python3 -I "$HERE/scripts/prior_findings.py" "${REVIEW_REPO:-xmrack/monero-review}" "$PR" "$SHA" \
   > "$CACHE/PR_PRIOR.json" 2>/dev/null || echo '[]' > "$CACHE/PR_PRIOR.json"
+EARLIER_REVIEWS=$(GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" \
+  python3 -I "$HERE/scripts/prior_findings.py" --count "${REVIEW_REPO:-xmrack/monero-review}" "$PR" \
+  2>/dev/null) || EARLIER_REVIEWS=
 
 # One model on both tiers -- deep buys more agents, not a better reader. EFFORT
 # was empty for deep while the unnamed default was Opus 5's `high`, which kept
@@ -819,7 +822,7 @@ fi
 
 # The report is the last final structured output, as in CI; a review.md the
 # model wrote is discarded.
-if ! python3 -I "$HERE/scripts/render_report.py" "$EXEC" "$CACHE/review.md"; then
+if ! python3 -I "$HERE/scripts/render_report.py" "$EXEC" "$CACHE/review.md" "$EARLIER_REVIEWS"; then
   echo "!! no final report matching scripts/report_schema.json" >&2
   exit 1
 fi

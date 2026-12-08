@@ -14,6 +14,12 @@ closed. Issues are never closed automatically, so the same finding can appear
 in several; it is taken once, from the newest.
 
 Usage: prior_findings.py <review-repo> <pr-number> <head-sha12>
+       prior_findings.py --count [--any-author] <review-repo> <pr-number>
+
+--count prints how many reviews of the pull request the repository holds:
+its `Review:` issues at any head, open or closed. `--any-author` trusts every
+issue, for the private repository. It prints nothing and exits 1 when the
+listing cannot be read in full.
 Env:   GH_TOKEN (optional), API (optional base URL, for testing),
        REVIEW_BOT (issue author to trust, default github-actions[bot]; the
        repository owner is trusted too, for reviews run locally and filed by
@@ -114,19 +120,50 @@ def select(issues, owner, pr, head):
     return out[:MAX_FINDINGS]
 
 
-def main():
-    repo, pr, head = sys.argv[1], sys.argv[2], sys.argv[3][:12]
+def reviews(issues, owner, pr, any_author=False):
+    title_re = re.compile(rf"^Review: \S+#{re.escape(pr)} @ [0-9a-f]{{12}}\b")
+    trusted = {REVIEW_BOT, owner}
+    return sum(1 for issue in issues
+               if "pull_request" not in issue
+               and (any_author or (issue.get("user") or {}).get("login") in trusted)
+               and title_re.match(issue.get("title", "")))
+
+
+def listing(repo, pr, state):
     issues = []
     for page in range(1, 11):
         rows = get(f"/repos/{repo}/issues", {
-            "state": "open", "labels": f"pr-{pr}", "per_page": 100, "page": page})
+            "state": state, "labels": f"pr-{pr}", "per_page": 100, "page": page})
         issues.extend(rows)
         if len(rows) < 100:
-            break
+            return issues, True
+    return issues, False
+
+
+def count(args):
+    any_author = args[:1] == ["--any-author"]
+    repo, pr = args[1:3] if any_author else args[:2]
+    if not pr.isdigit():
+        return 1
+    try:
+        issues, whole = listing(repo, pr, "all")
+    except Exception:  # noqa: BLE001 -- a count is shown or left out, never guessed
+        return 1
+    if not whole:
+        return 1
+    print(reviews(issues, repo.split("/")[0], pr, any_author))
+    return 0
+
+
+def main():
+    repo, pr, head = sys.argv[1], sys.argv[2], sys.argv[3][:12]
+    issues, _ = listing(repo, pr, "open")
     print(json.dumps(select(issues, repo.split("/")[0], pr, head), indent=1))
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--count"]:
+        sys.exit(count(sys.argv[2:]))
     try:
         main()
     except Exception as exc:  # noqa: BLE001 -- context only, never fatal
