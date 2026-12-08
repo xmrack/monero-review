@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Write review.md from the review pass's structured output.
 
-    python3 scripts/render_report.py EXEC_LOG OUT
+    python3 scripts/render_report.py EXEC_LOG OUT [EARLIER_REVIEWS]
+    python3 scripts/render_report.py --earlier-reviews N FILE
 
 EXEC_LOG is the CLI's stream-json log. The report is the `structured_output`
 of its last `result` record with `status: final`. A `waiting` result is the
@@ -14,6 +15,11 @@ lines, the table skeleton, the disclosure marker and both stamps -- is written
 by this script from enum, integer and pattern-checked fields. The model's text
 only ever lands mid-line: newlines are folded, HTML comments are broken, and
 the one line it starts is escaped.
+
+EARLIER_REVIEWS is the harness's count of earlier reviews of the pull
+request, said under the summary; anything but a number leaves it out.
+--earlier-reviews puts N in that line of a rendered FILE, or takes the line
+out when N is not a number.
 
 Exits 1, writing nothing, when there is no usable report. Prints nothing taken
 from the report.
@@ -187,14 +193,46 @@ def site_line(site, angles, tail=""):
             f"{site['agreed']}/{angles} angles agreed{tail}")
 
 
-def render(r):
+def earlier_count(s):
+    return int(s) if isinstance(s, str) and re.fullmatch(r"[0-9]{1,6}", s) else None
+
+
+def earlier_line(n):
+    if n == 0:
+        return "This is the first review of this pull request."
+    return f"This pull request was reviewed {'once' if n == 1 else f'{n} times'} before."
+
+
+EARLIER_LINE = re.compile(r"This is the first review of this pull request\.|"
+                          r"This pull request was reviewed (?:once|[0-9]+ times) before\.")
+
+
+def recount(body, n):
+    """The count line, four below `## Summary` where render() puts it, set to
+    n or taken out."""
+    lines = body.split("\n")
+    if "## Summary" not in lines:
+        return body
+    i = lines.index("## Summary") + 4
+    if i >= len(lines) or not EARLIER_LINE.fullmatch(lines[i]):
+        return body
+    if n is None:
+        del lines[i:i + 2]
+    else:
+        lines[i] = earlier_line(n)
+    return "\n".join(lines)
+
+
+def render(r, earlier=None):
     angles = r["stamp"]["angles"]
     out = [f"# Security review of {title(r['prTitle'])}", "",
            f"**Result:** {text(r['result'])}",
            f"**Change:** {text(r['change'])}",
            f"**Head:** {text(r['head'])}", "",
-           "## Summary", "", lead(r["summary"]), "",
-           "## Findings", ""]
+           "## Summary", "", lead(r["summary"]), ""]
+    if earlier is not None:
+        out += [earlier_line(earlier), ""]
+    out += ["## Findings", ""]
     findings = r["findings"]
     if not findings:
         out += ["None.", ""]
@@ -274,10 +312,21 @@ def render(r):
 
 def main():
     args = sys.argv[1:]
-    if len(args) != 2:
-        print("usage: render_report.py EXEC_LOG OUT", file=sys.stderr)
+    if len(args) == 3 and args[0] == "--earlier-reviews":
+        try:
+            with open(args[2], encoding="utf-8") as fh:
+                body = fh.read()
+            with open(args[2], "w", encoding="utf-8") as fh:
+                fh.write(recount(body, earlier_count(args[1])))
+        except OSError as exc:
+            print(f"no recount: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if len(args) not in (2, 3):
+        print("usage: render_report.py EXEC_LOG OUT [EARLIER_REVIEWS]", file=sys.stderr)
         return 2
-    exec_log, dest = args
+    exec_log, dest = args[:2]
+    earlier = earlier_count(args[2]) if len(args) == 3 else None
     tmp = None
     try:
         # Whatever is there is not the report, and it may be a directory or a
@@ -286,7 +335,7 @@ def main():
             shutil.rmtree(dest)
         elif os.path.lexists(dest):
             os.unlink(dest)
-        body = render(load(exec_log))
+        body = render(load(exec_log), earlier)
         # A fresh name, created exclusively, for the same reason.
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(dest)), prefix=".render-")
         with os.fdopen(fd, "w", encoding="utf-8") as fh:

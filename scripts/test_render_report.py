@@ -520,8 +520,78 @@ def main():
         if not os.path.isfile(md) or open(md, encoding="utf-8").read() != render_report.render(accented):
             failures += 1
             print("the log was read in the locale's encoding")
+        failures += earlier_reviews(tmp)
     print("ok" if not failures else f"{failures} failure(s)")
     return 1 if failures else 0
+
+
+def earlier_reviews(tmp):
+    """The count under the summary: the harness's line, which no parser reads,
+    set again or taken out on the private route, and never one the model wrote."""
+    failures = 0
+    log = os.path.join(tmp, "e.jsonl")
+    exec_log(REPORT, log)
+    def run(*args):
+        return subprocess.run([sys.executable, "-I", os.path.join(HERE, "render_report.py"), *args],
+                              capture_output=True, text=True)
+    md = os.path.join(tmp, "e.md")
+    assert run(log, md).returncode == 0
+    plain = open(md, encoding="utf-8").read()
+    for arg, line in (("0", "This is the first review of this pull request."),
+                      ("1", "This pull request was reviewed once before."),
+                      ("12", "This pull request was reviewed 12 times before.")):
+        if run(log, md, arg).returncode:
+            failures += 1
+            print(f"render refused an earlier count of {arg}")
+            continue
+        body = open(md, encoding="utf-8").read()
+        lines = body.split("\n")
+        i = lines.index("## Summary")
+        if lines[i + 4] != line or lines[i + 5] != "" or not lines[i + 6].startswith("## Findings"):
+            failures += 1
+            print(f"count {arg}: not the line four below the summary heading")
+        # Nothing the harness parses moves.
+        if body.replace(line + "\n\n", "", 1) != plain:
+            failures += 1
+            print(f"count {arg}: changed more than its own line")
+        for n, want in (("3", "This pull request was reviewed 3 times before."), ("", None)):
+            open(md, "w", encoding="utf-8").write(body)
+            run("--earlier-reviews", n, md)
+            got = open(md, encoding="utf-8").read()
+            if got != (plain if want is None else body.replace(line, want, 1)):
+                failures += 1
+                print(f"recount {arg} -> {n!r} did not give the expected body")
+    for arg in ("", "x", "-1", "1e3", "1234567", " 2"):
+        run(log, md, arg)
+        if open(md, encoding="utf-8").read() != plain:
+            failures += 1
+            print(f"an earlier count of {arg!r} was not left out")
+    # A summary the model wrote to look like the line is its own text: a recount
+    # neither rewrites nor removes it.
+    forged = dict(REPORT, summary="This pull request was reviewed 9 times before.")
+    exec_log(forged, log)
+    run(log, md)
+    before = open(md, encoding="utf-8").read()
+    for n in ("4", ""):
+        run("--earlier-reviews", n, md)
+        if open(md, encoding="utf-8").read() != before:
+            failures += 1
+            print(f"recount {n!r} touched the model's summary")
+    run(log, md, "2")
+    run("--earlier-reviews", "", md)
+    if open(md, encoding="utf-8").read() != before:
+        failures += 1
+        print("recount took the model's line instead of the harness's")
+    # The private body puts lines above the report; the count is still found.
+    exec_log(REPORT, log)
+    run(log, md, "2")
+    body = "> Filed privately.\n\n**Why this is private**: x\n\n" + open(md, encoding="utf-8").read()
+    open(md, "w", encoding="utf-8").write(body)
+    run("--earlier-reviews", "5", md)
+    if open(md, encoding="utf-8").read() != body.replace("reviewed 2 times", "reviewed 5 times"):
+        failures += 1
+        print("recount missed the line below a private header")
+    return failures
 
 
 def _updates_ok(updates):

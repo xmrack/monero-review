@@ -142,6 +142,12 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
   reviews: 362 entries handed over, at most 26 on one, where the old rule,
   every title capped at 18, handed over 608 and cut 52 unsettled ones on 8
   pull requests. The cap is now 60, after sorting by severity, as a guard.
+- The summary says how many times the pull request was reviewed before, from
+  the review issues the harness counts, not the model. The review pass gets
+  this repository's count only; on the private route the Publish step adds
+  the private repository's to the private body and prints nothing, so no
+  public issue or log shows that a private review exists. If that count
+  cannot be read the line is left out rather than shown short.
 
 ## Finding standard
 
