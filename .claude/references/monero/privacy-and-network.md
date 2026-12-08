@@ -49,6 +49,14 @@ topology: `levin_notify.cpp`, `handle_timed_sync`, `handle_handshake`.
   recall from shared `last_seen` timestamps. Master zeroes them when sending
   (`get_peerlist_head` with `anonymize`) and receiving (`sanitize_peerlist`);
   Kopyciok et al. saw 288 IPs in one AS still sending placeholder values.
+  That holds for P2P replies only. Restricted RPC `get_public_nodes` returns
+  the real `last_seen` of white peers that advertise an RPC port, and
+  outbound timed syncs refresh it, so it shows current outbound peers:
+  `core_rpc_server::on_get_public_nodes` -> `on_get_peer_list` ->
+  `node_server::get_public_peerlist` -> `peerlist_manager::get_peerlist`
+  copies `m_peers_white`, and `public_node` in
+  `core_rpc_server_commands_defs.h` serializes `last_seen`; the
+  `/get_public_nodes` entry in `core_rpc_server.h` has no restricted gate.
 - Gao et al. (2025) inferred neighbours without timestamps, from how often an
   address recurs in a peer's lists: precision 68.73% to 79.35% on one week of
   data and 73.00% to 82.99% on three. They describe sharing 250 entries from
