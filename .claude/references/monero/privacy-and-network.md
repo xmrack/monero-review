@@ -376,10 +376,21 @@ for public and private zones.
 - **Filling.** `connections_maker` tries anchors, then white until
   `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
   stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+  `get_dns_seed_nodes`) when white is empty or nothing connects. That order
+  holds only below the white share: once it is reached, the remaining slots
+  are filled from gray first and white second (the `else` branch commented
+  `//start from grey list` in `node_server::connections_maker`,
+  `src/p2p/net_node.inl`).
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
+  It then re-sorts the survivors by `last_seen` ("Step 3: Put back into order
+  according to 'last_seen'"), caps white candidates at 20
+  (`const size_t limit = use_white_list ? 20`), moves peers on the needed
+  pruning stripe to the front, and picks a white index with
+  `get_random_index_with_fixed_probability`, so the most recently seen white
+  peers win. Sybils that keep their white entries fresh through inbound
+  ping-back benefit from that bias.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
   syncing, it drops one synced non-anchor outbound peer, in every zone.
