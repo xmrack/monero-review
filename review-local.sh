@@ -28,6 +28,8 @@
 #             times the standard review.
 #
 # Both read with the same model; deep buys more agents, not a better reader.
+# Pull requests by MONERO_DEVELOPERS also get the workflow's STRATEGIC_MODEL
+# where a verdict is decided, unless a model is named on the command line.
 # Concurrency is capped at min(16, max(2, CPUs - 2)), so a machine with more
 # cores finishes proportionally sooner. This is the cheapest place to measure
 # what either really costs before spending a CI runner's afternoon on one.
@@ -216,8 +218,16 @@ PR_AUTHOR=$(printf '%s' "$PR_META" | jq -r '.user.login // empty' 2>/dev/null ||
 PR_ASSOC=$(printf '%s' "$PR_META" | jq -r '.author_association // empty' 2>/dev/null || true)
 PR_DEV=no
 case "$PR_ASSOC" in MEMBER|OWNER|COLLABORATOR) PR_DEV=yes ;; esac
+# The strategic model as the workflow decides it: the listed logins only, and
+# not when the command line pins a model.
+PR_STRATEGIC=none
+# As Actions reads them: no quotes, no trailing comment.
+yml() { sed -n "s/^  $1: *//p" "$HERE/.github/workflows/review.yml" | sed -E "s/[[:space:]]+#.*//; s/^([\"'])(.*)\\1\$/\\2/"; }
+STRATEGIC_MODEL=$(yml STRATEGIC_MODEL)
+[ "$STRATEGIC_MODEL" != "$(yml DEFAULT_MODEL)" ] || STRATEGIC_MODEL=
 for d in $(sed -n 's/^  MONERO_DEVELOPERS: //p' "$HERE/.github/workflows/review.yml"); do
   [ "${PR_AUTHOR,,}" = "${d,,}" ] && PR_DEV=yes
+  [ "${PR_AUTHOR,,}" = "${d,,}" ] && [ -n "$STRATEGIC_MODEL" ] && [ "$MODEL" = auto ] && PR_STRATEGIC=$STRATEGIC_MODEL
 done
 {
   echo "The pull request's own title and description."
@@ -226,6 +236,7 @@ done
   echo "Opened by: ${PR_AUTHOR:-(unknown)}"
   echo "Author association: ${PR_ASSOC:-(unknown)}"
   echo "Monero developer: $PR_DEV"
+  echo "Strategic model: $PR_STRATEGIC"
   echo "PR state: ${PR_STATE:-(unknown)}"
   [ -n "$MASTER_SHA" ] && echo "Upstream master: origin/master @ $MASTER_SHA"
   [ -n "$BEHIND" ] && echo "Base commits since this PR's merge-base: $BEHIND"
@@ -250,7 +261,7 @@ done
     printf '%s' "$PR_META" \
       | jq -r '"# \(.title)\n\n\(.body // "(no description)")"' \
       | sed 's/-\{3,\} *\(BEGIN\|END\) AUTHOR-SUPPLIED TEXT *-\{3,\}/[marker stripped]/g' \
-      | sed -E 's/^[[:space:]>*_`#-]*(Pull request|Opened by|Author association|Monero developer|PR state|Upstream master|Base commits since|Test merge with|Latest release)[[:space:]*_`]*[^:]*:/[harness field stripped]:/I' \
+      | sed -E 's/^[^[:alnum:]]*(Pull[^[:alnum:]:]+request|Opened[^[:alnum:]:]+by|Author[^[:alnum:]:]+association|Monero[^[:alnum:]:]+developer|Strategic[^[:alnum:]:]+model|PR[^[:alnum:]:]+state|Upstream[^[:alnum:]:]+master|Base[^[:alnum:]:]+commits[^[:alnum:]:]+since|Test[^[:alnum:]:]+merge[^[:alnum:]:]+with|Latest[^[:alnum:]:]+release)[[:space:]*_`]*[^:]*:/[harness field stripped]:/I' \
       || echo "(could not fetch the PR title/description)"
   else
     echo "(install jq for PR title/description context)"
@@ -954,14 +965,23 @@ done
 cp -r "$HERE/.claude" "$CACHE/.claude"
 GATE_PROMPT=$(cat "$HERE/scripts/disclosure_gate.md"; echo
   python3 -I "$HERE/scripts/disclosure.py" --severe "$CACHE/review.md" | sed 's/^/- /'; echo "(end of list)")
-( cd "$CACHE" && CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p "$GATE_PROMPT" \
-    --settings "$SANDBOX" \
-    --model "$MODEL" --effort high --max-turns 60 \
-    --permission-mode default --setting-sources project \
-    --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git show:*),Bash(git log:*),Bash(git grep:*),Bash(git merge-base:*),Bash(git rev-parse:*),Bash(git cat-file:*),Bash(git ls-tree:*),Bash(git describe:*)" \
-    --disallowedTools "Write,Edit,$DENY" --output-format json < /dev/null 2>/dev/null ) \
-  | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("result") or "")' > "$VERDICT" 2>/dev/null \
-  || echo "!! the disclosure gate gave no verdict, so the review counts as private" >&2
+# As in CI: the strategic model first, when there is one, and its answer stands
+# only if usable; then the review's, whose answer is final.
+gate_ok=
+for gate_model in ${PR_STRATEGIC#none} "$MODEL"; do
+  ( cd "$CACHE" && CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p "$GATE_PROMPT" \
+      --settings "$SANDBOX" \
+      --model "$gate_model" --effort high --max-turns 60 \
+      --permission-mode default --setting-sources project \
+      --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git show:*),Bash(git log:*),Bash(git grep:*),Bash(git merge-base:*),Bash(git rev-parse:*),Bash(git cat-file:*),Bash(git ls-tree:*),Bash(git describe:*)" \
+      --disallowedTools "Write,Edit,$DENY" --output-format json < /dev/null 2>/dev/null ) \
+    | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d.get("result") or ""); sys.exit(d.get("is_error") or d.get("subtype") != "success")' \
+      > "$VERDICT" 2>/dev/null && gate_ok=1
+  [ "$gate_model" = "$MODEL" ] && break
+  python3 -I "$HERE/scripts/disclosure.py" --check --verdict "$VERDICT" "$OUT" >/dev/null 2>&1 && break
+  gate_ok=
+done
+[ -n "$gate_ok" ] || echo "!! the disclosure gate gave no verdict, so the review counts as private" >&2
 if python3 -I "$HERE/scripts/disclosure.py" --verdict "$VERDICT" "$OUT" | grep -qx 'route=private'; then
   echo "!! this review is for the private disclosure repository. Do not post it in public:" >&2
   python3 -I "$HERE/scripts/disclosure.py" --summary --verdict "$VERDICT" "$OUT" >&2

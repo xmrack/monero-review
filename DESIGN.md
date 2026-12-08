@@ -30,6 +30,21 @@ rules themselves live in `.claude/specs/`, `.claude/skills/` and
   $1.10 to $18.10. One sample each; read the telemetry footer instead.
 - `profile` defaults to `deep` on an unrecognised value so a typo costs money
   rather than coverage.
+- On pull requests by `MONERO_DEVELOPERS`, `STRATEGIC_MODEL` decides the
+  verdicts: the Verify panel, the Re-look, the Recheck on master and the
+  disclosure gate's first attempt. Their changes are the ones most likely to
+  be merged, and the gate is where a quiet security fix by one goes private.
+  The Lead, mapping and research stay on the review's model, which is where
+  the tokens go. The harness picks the model, never the review's own; the Lead
+  only passes its line on, and the workflow takes only a top-tier model, at
+  effort high. Text that steers the Lead can still change what it passes, so
+  the harness reads the log for what it passed and which models served the
+  run, and says any mismatch under the report's footer and in the
+  verification note. Partial fallback is counted in the execution log only.
+  A call the strategic model does not answer is asked of the review's model,
+  so no vote is lost to a refusal or a rate limit; its gate attempt is an
+  extra one, with at most half the time, and its answer stands only if
+  usable.
 
 ## Running deep on GitHub Actions
 
