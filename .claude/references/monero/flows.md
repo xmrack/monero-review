@@ -477,8 +477,12 @@ runtime DB choice) → `BlockchainLMDB::open` → `Blockchain::init` (adds
 genesis to an empty DB, pops top blocks whose version disagrees with the
 ideal hard-fork version, `load_compiled_in_block_hashes`) →
 `tx_memory_pool::init` (re-parses each stored pool tx's prefix and rebuilds
-the key-image and fee indices; no consensus re-validation unless the
-hard-fork version changed during init, which calls `tx_memory_pool::validate`) →
+the key-image and fee indices; no consensus re-validation. Each pool tx's
+`txpool_tx_meta_t` records the fork version it passed non-input checks at,
+`nic_verified_hf_version`; one not verified at the current version is
+re-checked by `update_nic_tx_verification` from `tx_memory_pool::on_idle`,
+left out of `get_complement`, and re-checked by
+`Blockchain::handle_block_to_main_chain` when a block includes it) →
 `core::update_checkpoints` → `miner::init` (parses flags; **does not start
 mining** — `--start-mining` takes effect in `miner::on_synchronized`) →
 `drop_alt_blocks()` unless `--keep-alt-blocks`.

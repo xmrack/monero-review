@@ -208,8 +208,10 @@ C++ binaries. A change to one of those is not exercised by CI's test step.
 `tests/unit_tests/fcmp_pp.cpp` (proof verification from the fixed vectors
 `tests/data/fcmp_pp_verify_inputs_*in.bin`), the `fcmp_pp` cases in
 `tests/unit_tests/crypto.cpp`, `tests/performance_tests/fcmp_pp.h`, and the
-`cncrypto` vectors below; the only fuzz target is `fcmp-pp-point`, and the
-DB tree code runs in tests only where `ENABLE_FCMP_INTEGRATION` is on
+`cncrypto` vectors below; there are two FCMP++ fuzz targets,
+`fcmp-pp-point` and the OSS-Fuzz-only `fcmp-pp-curve-trees`
+(`ls tests/fuzz/ | grep fcmp`), and the DB tree code runs in tests only
+where `ENABLE_FCMP_INTEGRATION` is on
 (`git grep -il 'fcmp\|curve_trees' -- tests`).
 
 Also: under `OSSFUZZ=ON` or `CMAKE_BUILD_TYPE=fuzz`, `tests/CMakeLists.txt`
@@ -269,7 +271,12 @@ nothing for them.
   `src/fcmp_pp/fcmp_pp_crypto.cpp`; the `cncrypto` ctest exercises only its
   `point_to_wei_x_y` path (`mul8_is_identity_vartime` is tested in
   `tests/unit_tests/crypto.cpp`).
-- `tests/fuzz/levin.cpp` is largely fenced off behind `#if 0`.
+- `tests/fuzz/levin.cpp` has a live harness: only the gtest-style fixture
+  classes and a corpus-writing snippet are under `#if 0`. The entry point
+  builds a `test_connection` over a stub handler and passes the whole input
+  to `conn->m_protocol_handler.handle_recv(buf, len)`, so levin header
+  parsing and dispatch (`levin_protocol_handler_async.h`) have a fuzz target
+  (`grep -n '#if 0\|#endif\|handle_recv' tests/fuzz/levin.cpp`).
 - `BEGIN_SIMPLE_FUZZER` expands to two completely different things:
   `LLVMFuzzerTestOneInput` under OSS-Fuzz, and a `SimpleFuzzer::run(filename)`
   member otherwise.
