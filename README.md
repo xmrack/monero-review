@@ -28,7 +28,7 @@ Run locally, leaves the result in `reviews/`:
 | --- | --- |
 | `-f pr=<n>` / `-f pr=sweep` | one PR, or the next unreviewed ones. `sweep` is the default: pull requests targeting `master`, then merged ones whose final head was never reviewed, then `release-v*` backports. By number reviews any branch |
 | `-f mode=deep` | the escalation. Requires a PR number; `pr=sweep` is refused |
-| `-f model=<id>` | pins the model. Default `auto`: one model on both tiers, with `STRATEGIC_MODEL` deciding the verdicts on pull requests by `MONERO_DEVELOPERS` |
+| `-f model=<id>` | pins the model. Default `auto`: one model on both tiers, with `STRATEGIC_MODEL` writing the threat model and deciding the verdicts on pull requests by `MONERO_DEVELOPERS` |
 | `DEEP=1 ./review-local.sh` | deep, locally |
 | `TESTS=1 ./review-local.sh` | also build the head with ASan+UBSan and run its unit tests offline (needs docker; `TESTS=core` adds the consensus suite) |
 

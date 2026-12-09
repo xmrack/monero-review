@@ -61,9 +61,9 @@ env:
   # Both tiers run this model; they differ in fleet width. Read the cost of a new
   # model from the issue footers.
   DEFAULT_MODEL: claude-opus-5-5
-  # For pull requests by MONERO_DEVELOPERS, where a verdict is decided: the
-  # fleet's Verify, Re-look and Recheck-on-master agents and the disclosure
-  # gate's first attempt. Not when the dispatch pins a model. Empty, or the same
+  # For pull requests by MONERO_DEVELOPERS: the threat model, and where a
+  # verdict is decided: the fleet's Verify, Re-look and Recheck-on-master agents
+  # and the disclosure gate's first attempt. Not when the dispatch pins a model. Empty, or the same
   # as DEFAULT_MODEL, turns it off.
   STRATEGIC_MODEL: claude-mythos-5-2
   # Pinned, so a release reaches the queue only through a pull request. On a
@@ -97,7 +97,7 @@ env:
   # general-purpose, whose tools are unrestricted. The Lead ends its turn after
   # dispatching and is woken by the fleet's notification, which needs
   # CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 on the claude step.
-  FLEET_EXTRA_TOOLS: "Workflow,Agent(monero-mapper),Agent(monero-researcher),Agent(monero-verifier),Agent(monero-merger),Agent(monero-refactor-check),Agent(monero-explore)"
+  FLEET_EXTRA_TOOLS: "Workflow,Agent(monero-threat-modeler),Agent(monero-mapper),Agent(monero-researcher),Agent(monero-verifier),Agent(monero-merger),Agent(monero-refactor-check),Agent(monero-explore)"
 
 # GitHub keeps one pending run per group, and a newer arrival cancels it.
 # Sweeps, by-number and deep dispatches get separate groups so a sweep never
@@ -1883,12 +1883,17 @@ jobs:
 
           # The Lead passes the strategic model on, so the protected log is checked for
           # what it passed and what served the run: the model due, and no other
-          # top-tier model than the review's. Verdicts are decided only where there
-          # were candidates. Below the report's footer and in the note.
-          read -r ran other passed < <(python3 -I - "${EXEC:-}" "${STRATEGIC:-${STRATEGIC_MODEL:-}}" "${MODEL:-${DEFAULT_MODEL:-}}" "${STRATEGIC:-}" <<'PY' 2>/dev/null || true
+          # top-tier model than the review's. It models the threats on every run
+          # that got as far as research, and decides verdicts only where there were
+          # candidates. The workflow's own progress records each agent's phase, its
+          # model, and whether it finished with an answer (a schema failure ends
+          # `done` with no result). "unknown" where there is no record or entries
+          # were left out: that goes in the private note only. A mismatch goes below
+          # the report's footer and in the note.
+          read -r ran other passed tm vd < <(python3 -I - "${EXEC:-}" "${STRATEGIC:-${STRATEGIC_MODEL:-}}" "${MODEL:-${DEFAULT_MODEL:-}}" "${STRATEGIC:-}" <<'PY' 2>/dev/null || true
           import json, re, sys
           name = lambda m: m if re.fullmatch(r"[a-z0-9.-]{1,60}", m) else "an-unrecognised-value"
-          used, bad = set(), set()
+          used, bad, scans, seen, omitted = set(), set(), set(), {}, None
           want, model, due = sys.argv[2:5]
           for line in open(sys.argv[1], errors="replace"):
               try:
@@ -1897,6 +1902,14 @@ jobs:
                   continue
               if not isinstance(e, dict):
                   continue
+              if e.get("type") == "system" and e.get("subtype") == "task_started" and "deep-scan" in str(e.get("workflow_name")):
+                  scans.add(e.get("task_id"))
+              if e.get("type") == "system" and e.get("subtype") in ("task_progress", "task_notification") \
+                      and e.get("task_id") in scans and isinstance(e.get("workflow_progress"), list):
+                  for a in e["workflow_progress"]:
+                      if isinstance(a, dict) and a.get("type") == "workflow_agent":
+                          seen[(e.get("task_id"), a.get("agentId") or a.get("label"), a.get("attempt"))] = a
+                  omitted = e.get("workflow_progress_omitted")
               if e.get("type") == "result" and isinstance(e.get("modelUsage"), dict):
                   used |= set(e["modelUsage"])
               if e.get("type") != "assistant" or e.get("parent_tool_use_id"):
@@ -1919,12 +1932,40 @@ jobs:
                   if v != due:
                       bad.add(name(v) if v else "nothing")
           other = sorted(name(m) for m in used if m not in (want, model) and re.match(r"claude-(?:mythos|fable|opus)-", m))
-          print("yes" if want and want in used else "no", ",".join(other) or "-", ",".join(sorted(bad)) or "-")
+          def served(phases):
+              if not due or not scans:
+                  return "unknown"
+              runs = [a for a in seen.values() if a.get("phaseTitle") in phases]
+              if any(re.sub(r"\[[^]]*\]$", "", str(a.get("model"))) == due and a.get("state") == "done"
+                     and a.get("resultPreview") not in (None, "") for a in runs):
+                  return "yes"
+              if omitted not in (0, None) or not seen:
+                  return "unknown"
+              return "no" if runs else "none"
+          print("yes" if want and want in used else "no", ",".join(other) or "-", ",".join(sorted(bad)) or "-",
+                served({"Threat model"}), served({"Verify", "Re-look", "Recheck on master"}))
           PY
           ) || true
           snote=
-          if [ -n "${STRATEGIC:-}" ] && [ -n "$cands" ] && [ "$cands" != 0 ] && [ "${ran:-}" = no ]; then
-            snote="$snote $STRATEGIC was due to decide the verdicts and did not run; the review's model decided them."
+          unote=
+          if [ -n "${STRATEGIC:-}" ] && [ -n "$cells" ] && [ "$cells" != 0 ]; then
+            # Without the workflow's record, fall back to whether it served the run at all.
+            missed=
+            unsure=
+            if [ "${tm:-unknown}" = no ] || { [ "${tm:-unknown}" = unknown ] && [ "${ran:-}" = no ]; }; then
+              missed="model the threats"
+            elif [ "${tm:-unknown}" = unknown ]; then
+              unsure="modelled the threats"
+            fi
+            if [ -n "$cands" ] && [ "$cands" != 0 ]; then
+              if [ "${vd:-unknown}" = no ] || { [ "${vd:-unknown}" = unknown ] && [ "${ran:-}" = no ]; }; then
+                missed="${missed:+$missed and }decide the verdicts"
+              elif [ "${vd:-unknown}" = unknown ]; then
+                unsure="${unsure:+$unsure or }decided any verdict"
+              fi
+            fi
+            [ -z "$missed" ] || snote="$snote $STRATEGIC was due to $missed and did not; the review's model was asked instead."
+            [ -z "$unsure" ] || unote=" The run's record does not show whether $STRATEGIC $unsure."
           elif [ -z "${STRATEGIC:-}" ] && [ "${ran:-}" = yes ] && [ "${STRATEGIC_MODEL:-}" != "${MODEL:-${DEFAULT_MODEL:-}}" ]; then
             snote="$snote $STRATEGIC_MODEL ran on a pull request it was not due for."
           fi
@@ -1935,6 +1976,7 @@ jobs:
           if [ -n "${other:-}" ] && [ "$other" != - ]; then
             snote="$snote The run was also served by ${other//,/, }, which is neither the review's model nor the one due."
           fi
+          note="$note$unote"
           if [ -n "$snote" ]; then
             note="$note$snote"
             # Beside the footer, so a reader sees it on either route.

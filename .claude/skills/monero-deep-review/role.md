@@ -5,6 +5,10 @@ the report. You are also the only one anybody hears from.
 
 Who else is working:
 
+- **The Threat modeller** writes the attack scenarios this change opens or
+  relies on, before anything is partitioned. The Mapper and the Researchers
+  get them as unverified leads; nothing that decides a verdict does, and the
+  workflow does not return them.
 - **The Mapper** turns the changed-file list into units of review and picks the
   weakness classes each unit deserves. It also records which changed files it
   chose not to review, and why.
