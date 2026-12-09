@@ -349,10 +349,14 @@ reads on that thread see uncommitted data.
 ## The wallet side
 
 **`wallet2` is not internally thread-safe.** Its only per-instance mutex,
-`m_daemon_rpc_mutex` (recursive), serialises the HTTP client and
-`NodeRPCProxy` — it protects none of `m_transfers`, `m_blockchain` or the
-subaddress table. (`m_run` and `m_stopped` are atomics so `stop()` can be called
-from another thread.) Serialization is the front end's job:
+`m_daemon_rpc_mutex` (recursive), serialises the HTTP client — it protects
+none of `m_transfers`, `m_blockchain` or the subaddress table, nor
+`NodeRPCProxy`'s cache: each proxy method holds it in an inner block around
+the HTTP call only, and writes `m_rpc_version`, `m_daemon_hard_forks`,
+`m_height`, `m_target_height` and the rest after that block ends
+(`NodeRPCProxy::get_rpc_version`, `NodeRPCProxy::get_info`,
+`src/wallet/node_rpc_proxy.cpp`). (`m_run` and `m_stopped` are atomics so
+`stop()` can be called from another thread.) Serialization is the front end's job:
 
 - **simplewallet**: `m_idle_mutex` held by the idle refresh
   (`wallet_idle_thread`) and taken by many commands via `LOCK_IDLE_SCOPE()`

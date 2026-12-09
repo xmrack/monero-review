@@ -154,8 +154,10 @@ construction. Dispatch is through overloaded free `do_serialize` functions at
   (`src/cryptonote_protocol/block_entry_utils.h`), which passes
   `require_eof=true`.
 - Varints must be **canonical**: `tools::read_varint` returns
-  `EVARINT_REPRESENT` (-2) for a `0x00` continuation byte at a non-zero shift
-  and `EVARINT_OVERFLOW` (-1) above the target width.
+  `EVARINT_REPRESENT` (-2) for a `0x00` continuation byte at a non-zero shift,
+  `EVARINT_OVERFLOW` (-1) above the target width, and `EVARINT_EOF` (-3) when
+  the input ends after a byte with the continuation bit set; only empty input
+  returns 0 (`src/common/varint.h`).
 - Every read-side allocation bound is keyed on
   `binary_archive<false>::remaining_bytes()`, and there are only a handful:
   `container.h` (element count ≤ bytes left, then

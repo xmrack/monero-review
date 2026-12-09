@@ -391,9 +391,17 @@ for public and private zones.
   `sent_addresses` stops repeats on a connection.
 - **Receiving.** `handle_remote_peerlist` rejects more than
   `P2P_MAX_PEERS_IN_HANDSHAKE` as spam and entries from another zone.
-  `sanitize_peerlist` drops loopback, local, zero-IP and port-equals-RPC-port
-  entries and zeroes `last_seen`; `merge_peerlist` adds the rest to gray. This
-  runs for timed-sync responses from inbound peers too.
+  `sanitize_peerlist` drops IPv4-mapped and unspecified IPv6 addresses
+  (`is_forbidden_ipv6_address`), loopback and local entries, IPv4 entries
+  with a zero IP or a port equal to their RPC port, and entries with a
+  nonzero `pruning_seed` out of range; it zeroes `last_seen` on the rest. For
+  IPv6, "local" is link-local only (`ipv6_network_address::is_local`,
+  `contrib/epee/src/net_utils_base.cpp`), so unique-local, site-local and
+  multicast addresses pass. `merge_peerlist` adds the rest to gray, skipping
+  forbidden IPv6, recently failed and not-`is_remote_host_allowed` addresses
+  (the filter in `node_server::handle_remote_peerlist`,
+  `src/p2p/net_node.inl`). This runs for timed-sync responses from inbound
+  peers too.
 - **Bans.** `add_host_fail` blocks after `P2P_IP_FAILS_BEFORE_BLOCK` failures
   for `P2P_IP_BLOCKTIME`; also `block_host`, `block_subnet`, `--ban-list`,
   `--enable-dns-blocklist` and unrestricted `set_bans`. After a 2026 DNS

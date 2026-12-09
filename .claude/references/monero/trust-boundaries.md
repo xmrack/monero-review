@@ -438,8 +438,13 @@ interpreter and every architecture must produce identical hashes.
 **Trust roots.**
 
 - *Hard-coded checkpoints* (`src/checkpoints/checkpoints.cpp`): no alt block
-  at or below the last checkpoint is allowed. Otherwise there is **no maximum
-  reorg depth**.
+  at or below the highest checkpoint at or below the node's own height is
+  allowed (`checkpoints::is_alternative_block_allowed`, which
+  `Blockchain::handle_alternative_block` passes
+  `get_current_blockchain_height()`). A node still syncing below the last
+  checkpoint accepts alt blocks above its nearest lower one; the hash check
+  at each checkpointed height (`checkpoints::check_block`) constrains them
+  separately. Otherwise there is **no maximum reorg depth**.
 - *Fast sync* (`src/blocks/checkpoints.dat`, its sha256 pinned in
   `blockchain.cpp`, `--fast-block-sync` on by default on mainnet): up to the
   embedded height, which is nearly the whole chain at release, blocks are
