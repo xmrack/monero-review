@@ -30,18 +30,42 @@ rules themselves live in `.claude/specs/`, `.claude/skills/` and
   $1.10 to $18.10. One sample each; read the telemetry footer instead.
 - `profile` defaults to `deep` on an unrecognised value so a typo costs money
   rather than coverage.
-- On pull requests by `MONERO_DEVELOPERS`, `STRATEGIC_MODEL` decides the
-  verdicts: the Verify panel, the Re-look, the Recheck on master and the
-  disclosure gate's first attempt. Their changes are the ones most likely to
-  be merged, and the gate is where a quiet security fix by one goes private.
-  The Lead, mapping and research stay on the review's model, which is where
-  the tokens go. The harness picks the model, never the review's own; the Lead
-  only passes its line on, and the workflow takes only a top-tier model, at
-  effort high. Text that steers the Lead can still change what it passes, so
-  the harness reads the log for what it passed and which models served the
-  run, and says any mismatch under the report's footer and in the
-  verification note. Partial fallback is counted in the execution log only.
-  A call the strategic model does not answer is asked of the review's model,
+- A threat model comes first: one agent writes the attack scenarios the
+  change opens or relies on, before the mapper partitions it. Map's classes
+  come from a fixed list and a path floor, so they cannot say who attacks
+  this change or how. Each scenario's classes (at most three, and three per
+  unit, sharing one cell at deep) are added to the units it runs through, a
+  file it runs through cannot be excluded and is read beside the scenario's
+  other files, and each round-one researcher gets the scenarios through its
+  unit (deep's seam pass, the ones across units) as questions beside its
+  classes, never in place of them.
+  Deep's second look gets none: it is there to look past the first aim. The
+  scenarios come from a model that read the untrusted pull request text, so
+  they are labelled as leads and never shape the partition. The mapper sees
+  them without their classes: a mapper that picked those classes itself
+  escaped the cap, and at deep gave a large change 30-42% more cells. No
+  verifier, advocate or adjudicator is given them, because a verifier handed
+  a hypothesis confirms it; a researcher reports one it could not settle in
+  its own words. The workflow returns only their counts, and with no usable
+  answer, a schema failure included, the run is the same as without the
+  phase.
+- On pull requests by `MONERO_DEVELOPERS`, `STRATEGIC_MODEL` writes the threat
+  model and decides the verdicts: the Verify panel, the Re-look, the Recheck
+  on master and the disclosure gate's first attempt. Their changes are the
+  ones most likely to be merged, and the gate is where a quiet security fix by
+  one goes private. The threat model is one call that steers every
+  researcher. The Lead, mapping and research stay on the review's model,
+  which is where the tokens go. The harness picks the model, never the
+  review's own; the Lead only passes its line on, and the workflow takes only
+  a top-tier model, at effort high. Text that steers the Lead can still change
+  what it passes, so the harness reads the log for what it passed, which
+  models served the run, and, from the workflow's own progress record, whether
+  the strategic model answered any threat-model or verdict call. A mismatch
+  goes under the report's footer and in the verification note; a record that
+  cannot settle it goes in the note only. A phase it served only in part is
+  counted in the execution log only.
+  A call the strategic model does not answer, or answers outside its schema,
+  is asked of the review's model,
   so no vote is lost to a refusal or a rate limit; its gate attempt is an
   extra one, with at most half the time, and its answer stands only if
   usable.

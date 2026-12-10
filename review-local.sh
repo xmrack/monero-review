@@ -29,7 +29,8 @@
 #
 # Both read with the same model; deep buys more agents, not a better reader.
 # Pull requests by MONERO_DEVELOPERS also get the workflow's STRATEGIC_MODEL
-# where a verdict is decided, unless a model is named on the command line.
+# for the threat model and where a verdict is decided, unless a model is named
+# on the command line.
 # Concurrency is capped at min(16, max(2, CPUs - 2)), so a machine with more
 # cores finishes proportionally sooner. This is the cheapest place to measure
 # what either really costs before spending a CI runner's afternoon on one.
@@ -674,7 +675,7 @@ TOOLS="Read,Grep,Glob,Write(./**),Edit(./**),Skill,Agent(monero-explore),Bash(gi
 # is comma-split and a comma inside parentheses is a parser question nobody
 # has answered. (Agent(monero-explore) appears in both: every tier gets it,
 # because it answers mapping questions and decides nothing.)
-FLEET_TOOLS="Workflow,Agent(monero-mapper),Agent(monero-researcher),Agent(monero-verifier),Agent(monero-merger),Agent(monero-refactor-check),Agent(monero-explore)"
+FLEET_TOOLS="Workflow,Agent(monero-threat-modeler),Agent(monero-mapper),Agent(monero-researcher),Agent(monero-verifier),Agent(monero-merger),Agent(monero-refactor-check),Agent(monero-explore)"
 
 # The changed-file list, on disk before the review starts. The mapper's
 # partition is compared against it inside the workflow script, and whatever it
