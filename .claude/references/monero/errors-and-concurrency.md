@@ -314,6 +314,12 @@ that break the obvious mental model (all in `src/common/threadpool.cpp`):
 - **A queued job's exception never reaches the waiter.** `threadpool::run`
   catches everything, calls `e.wo->set_error()` when there is a waiter, and
   drops the exception; `waiter::wait()` only returns false.
+- **`submit` counts the job before it is queued.** `threadpool::submit` calls
+  `obj->inc();` before it builds the entry and pushes it
+  (`queue.push_front({obj, f, leaf})` / `queue.push_back({obj, f, leaf})`).
+  If copying the function or the deque allocation throws, the waiter keeps a
+  count nothing decrements, and `waiter::wait()` (which loops
+  `while(num) cv.wait(lock);`) and `~waiter` block forever.
 
 So "this runs on a worker thread" is never guaranteed, which matters for any
 reasoning about reentrancy or thread-local state. `create` spawns `max - 1`
@@ -333,6 +339,18 @@ return or throw between prevent and allow leaves the gate set, and every later
 non-nested transaction spins forever. Both existing resize paths
 (`BlockchainLMDB::do_resize` and `lmdb_resized`) contain `throw0` calls in that
 window.
+
+**Renewing a reset read transaction after another process grows the map can
+self-deadlock.** `mdb_txn_renew0` (`external/db_drivers/liblmdb/mdb.c`) returns
+`MDB_MAP_RESIZED` when `env->me_maxpg < txn->mt_next_pgno`, and `lmdb_txn_renew`
+(`src/blockchain_db/lmdb/db_lmdb.cpp`) then calls
+`lmdb_resized(mdb_txn_env(txn), 0)` — `isactive` 0. But its callers,
+`TXN_PREFIX_RDONLY` (which declares `mdb_txn_safe auto_txn;` before calling
+`block_rtxn_start`) and `block_rtxn_start()` itself, have already constructed a
+checked `mdb_txn_safe`, whose constructor calls `increment_txns(1)`. So
+`num_active_txns` already counts the calling thread, and
+`wait_no_active_txns()` spins on that thread's own count. The begin path
+passes `isactive` 1 and is not affected.
 
 **Waiting for `m_blockchain_lock` inside an LMDB read transaction can
 deadlock.** `Blockchain::prepare_handle_incoming_blocks` holds the lock and
