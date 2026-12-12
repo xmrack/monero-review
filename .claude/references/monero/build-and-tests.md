@@ -162,7 +162,7 @@ runners, different assertion vocabularies and different build gates.
 
 | directory | what it is |
 |---|---|
-| `unit_tests` | the only large gtest binary (count: `grep -hcE '^\s*TEST(_F)?\(' tests/unit_tests/*.cpp`) |
+| `unit_tests` | the only large gtest binary (test definitions: `grep -hcE '^\s*(TYPED_)?TEST(_[FP])?\(' tests/unit_tests/*.cpp`, which covers `TEST`, `TEST_F`, `TEST_P`, `TYPED_TEST` and `TYPED_TEST_P`; a plain `TEST(_F)?` pattern misses the value-parameterised suites, e.g. in `blockchain_db.cpp`, `net.cpp`, `node_server.cpp` and `logging.cpp`'s `LoggingTermSupportsColorSuite`. Each `INSTANTIATE_TEST_SUITE_P` yields one test per parameter, so the real count is `unit_tests --gtest_list_tests`) |
 | `core_tests` | the chain-generator harness — one active test per `GENERATE_AND_PLAY(` line in `chaingen_main.cpp` |
 | `functional_tests` | the Python RPC tests in `DEFAULT_TESTS` (`functional_tests_rpc.py`) driving `N_MONERODS` `monerod` + `N_WALLETS` `monero-wallet-rpc` in regtest, plus two C++ binaries (`functional_tests`, i.e. `transactions_flow_test`, and `cpu_power_test`) |
 | `fuzz` | file-driven targets (one per `tests/fuzz/*.cpp` besides `fuzzer.cpp`; some, e.g. `wallet-scan`, are built only under `if(OSSFUZZ)`) + the OSS-Fuzz-only `fuzz_rpc/` targets; see `tests/fuzz/CMakeLists.txt` |
