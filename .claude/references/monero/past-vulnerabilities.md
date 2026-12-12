@@ -43,7 +43,15 @@ against a Monero fork's exchange after the public fix described the bug.
 **Fix today.** See the next entry. The "received output ignored" branch in
 `wallet2::process_new_transaction` (one-time key already in `m_pub_keys`)
 subtracts the amount from `tx_money_got_in_outs`, so a duplicate reaching
-it does not reach `m_payments`.
+it is not credited. It does not erase the subaddress key, though: the
+`if (tx_money_got_in_outs.size() > 0)` loop still emplaces a
+`payment_details` with `m_amount` 0, into `m_payments` for a block tx or
+`m_unconfirmed_payments` for a pool tx, so `get_payments` and
+`show_transfer` list the tx as a zero-amount incoming payment. The only
+erase is in the spending-account change loop; `wallet2::process_pool_state`
+notes that "known incoming outputs would instead produce zero-amount pool
+payments". `grep -n tx_money_got_in_outs src/wallet/wallet2.cpp` shows
+every write.
 
 **A PR reintroduces this if it** adds a loop over a `tx_extra` field or key
 source that credits an amount outside the per-output `output_found` guard;
