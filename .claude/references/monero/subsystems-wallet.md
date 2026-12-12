@@ -450,8 +450,14 @@ data, not logic — but they are no longer all of it.
 key derivation**, and it is logic: a C++ wrapper over libpolyseed
 (`polyseed.cpp`, `data::generate_secret_key` and `data::keygen`), a
 PBKDF2-HMAC-SHA256 implementation injected as the polyseed KDF (`pbkdf2.c`,
-`crypto_pbkdf2_sha256`), and utf8proc normalisation of user phrases and
-passphrases. `src/CMakeLists.txt` adds `mnemonics/polyseed` (target
+`crypto_pbkdf2_sha256`), and utf8proc normalisation of user phrases. A
+polyseed passphrase is normalised only when the seed has the Encrypted
+feature bit: `polyseed_crypt` (`external/polyseed/src/polyseed.c`) applies
+`UTF8_DECOMPOSE` (NFKD) before PBKDF2. For an unencrypted polyseed,
+`data::generate_secret_key` skips `seed_copy.crypt()` (it is called only when
+`is_encrypted`) and uses the passphrase as a raw-byte seed offset through
+`cryptonote::decrypt_key(secret_key, passphrase)`, with no normalisation.
+Monero core never creates encrypted polyseeds. `src/CMakeLists.txt` adds `mnemonics/polyseed` (target
 `polyseed_wrapper`), which `mnemonics` links publicly.
 `electrum-words.cpp` also has `words_to_bytes_ex`
 (`crypto::ElectrumWords::words_to_bytes_ex`), which decides polyseed versus legacy
