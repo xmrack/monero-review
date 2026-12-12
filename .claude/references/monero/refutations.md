@@ -361,6 +361,13 @@ state into the watch-only file. Its only in-tree caller,
 `get_multisig_status().multisig_is_active` is set; `wallet_rpc_server` and
 `src/wallet/api` do not call it (`git grep -n write_watch_only_wallet src/`).
 
+And `wallet2::store_to` writing to a path that clobbers another wallet's files
+needs the embedding application to pick the path. Only `WalletImpl::store(path)`
+in `src/wallet/api/wallet.cpp` passes a caller-chosen path into `store_to`;
+`wallet_rpc_server::on_store` in `src/wallet/wallet_rpc_server.cpp` calls
+`store()` with no path, so a wallet RPC client cannot choose it. List the
+callers with `git grep -n 'store_to(' src`.
+
 Two limits, and both matter:
 
 - **`wallet2_api.h` is a PUBLIC header.** External wallets do call these
