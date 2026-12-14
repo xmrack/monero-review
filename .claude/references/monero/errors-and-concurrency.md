@@ -279,10 +279,24 @@ variable name is fixed, so two in one scope is a redefinition error.
   serialising socket reads and writes, and `connection_basic::strand_`
   serialising protocol-handler work. `handle_read` posts `handle_recv` to the
   second specifically so queued writes cannot deadlock against it, and the
-  next read is started only after `handle_recv` returns. Per connection at
-  most one handler runs at a time; across connections they run in parallel on
-  the shared worker threads, and a handler on one connection can act on others
-  (relay, `drop_connection`, `for_each_connection`).
+  next read is started only after `handle_recv` returns. Two handlers of
+  **one** connection can still run at once: a `connection_basic::strand_`
+  handler (`handle_recv`, `handle_qued_callback`) runs in parallel with an
+  `m_strand` handler (`on_write`, `on_read`, the timer `on_wait`). The
+  throttle-timer `async_wait` callbacks in `start_read` and `start_write` are
+  bound to neither strand. In those callbacks and in `send`, the non-SSL
+  `async_write`/`async_read_some` is initiated on the calling thread under
+  `m_state.lock`; only the completion and intermediate handlers run on
+  `m_strand`, and those run without the lock. A socket close is therefore
+  safe only when it runs on `m_strand`. (See
+  `contrib/epee/include/net/abstract_tcp_server2.inl`: `connection<T>::handle_read`
+  and `connection<T>::request_callback` post to `connection_basic::strand_`;
+  `connection<T>::start_write` calls `boost::asio::async_write` directly on
+  the calling thread with `bind_executor(m_strand, on_write)`; the throttle
+  `m_timers.*.async_wait` lambdas carry no `bind_executor`.) Across
+  connections handlers run in parallel on the shared worker threads, and a
+  handler on one connection can act on others (relay, `drop_connection`,
+  `for_each_connection`).
 - **Dandelion++** (`src/cryptonote_protocol/levin_notify.cpp`): per-zone
   state (`zone::map`, `fluffing`, `flush_callbacks`, and the per-connection
   `fluff_txs` and `flush_time` in `zone::contexts`) is **strand-confined and
