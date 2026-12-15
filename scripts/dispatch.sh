@@ -5,6 +5,13 @@
 # `gh workflow run` does. This script only presses the button: the workflow's
 # own schedule is off because GitHub's scheduler proved unreliable.
 #
+# Hourly is enough. A sweep that reviewed a pull request dispatches the next
+# sweep itself, CHAIN_MINUTES (30) after it started, so a backlog drains at
+# that pace without this script. This script restarts the chain after a sweep
+# finds nothing to do. While the chain runs, a tick only replaces the sweep
+# that is already waiting, so ticking more often only shortens the wait for a
+# new pull request once the queue has run dry.
+#
 # This is one of two ways to drive the drip. The other is scripts/drip.sh, which
 # reviews on this machine and needs no credential but leaves results in
 # reviews/ instead of filing issues.
@@ -40,7 +47,7 @@
 #   $EDITOR ~/.config/monero-review.token     # paste the github_pat_... token
 #   ./scripts/dispatch.sh                     # test it by hand first
 #   crontab -e                                # then add, with an absolute path:
-#     23,53 * * * * /home/jack/Desktop/monero-review/scripts/dispatch.sh >> /tmp/monero-review.log 2>&1
+#     53 * * * * /home/jack/Desktop/monero-review/scripts/dispatch.sh >> /tmp/monero-review.log 2>&1
 #
 # Watch it:  tail -f /tmp/monero-review.log
 #            gh run list --repo xmrack/monero-review
