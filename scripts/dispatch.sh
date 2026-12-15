@@ -5,12 +5,12 @@
 # `gh workflow run` does. This script only presses the button: the workflow's
 # own schedule is off because GitHub's scheduler proved unreliable.
 #
-# Hourly is enough. A sweep that reviewed a pull request dispatches the next
-# sweep itself, CHAIN_MINUTES (30) after it started, so a backlog drains at
-# that pace without this script. This script restarts the chain after a sweep
-# finds nothing to do. While the chain runs, a tick only replaces the sweep
-# that is already waiting, so ticking more often only shortens the wait for a
-# new pull request once the queue has run dry.
+# Hourly is enough. A sweep whose review succeeds dispatches the next sweep
+# itself, so a backlog is reviewed one pull request after another without this
+# script. This script restarts the chain after a sweep finds nothing to do or
+# its review fails (so far always a Claude usage limit). While the chain runs, a
+# tick only replaces the sweep that is already waiting, so ticking more often
+# only shortens the wait for a new pull request once the queue has run dry.
 #
 # This is one of two ways to drive the drip. The other is scripts/drip.sh, which
 # reviews on this machine and needs no credential but leaves results in
