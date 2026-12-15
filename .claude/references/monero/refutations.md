@@ -476,6 +476,25 @@ before any key-exchange message exists, whatever guards the front ends
 account that skips that function, or an attended caller that does not unlock
 the keys, reopens this.
 
+## An anonymous-inbound node tells its own zone who it is
+
+With `--anonymous-inbound` set, a node is reachable at a Tor or I2P hidden
+service, and two disclosures to peers in that zone are by design.
+`node_server::handle_timed_sync` (`src/p2p/net_node.inl`) puts the node's own
+hidden-service address (`zone.get_our_address()`) in its reply when the
+connection is `outgoing_to_same_zone`, and `node_server::handle_handshake`
+fills real sync data (`m_payload_handler.get_payload_sync_data`) for every
+inbound peer in every zone. `docs/ANONYMITY_NETWORKS.md`, in its
+`--anonymous-inbound` section, documents the behaviour.
+
+So a candidate that says an outbound Tor/I2P peer learns the node's hidden
+service, or that anyone who dials the hidden service reads its sync data,
+describes documented behaviour, not a new disclosure. It does not cover a path
+that sends the hidden-service address to a peer in a different zone (clearnet
+in particular), or one that links the hidden service to the node's clearnet
+identity: re-read both functions on the head you are reviewing before citing
+this.
+
 ---
 
 None of this means "do not report". It means the report must name the guard you
