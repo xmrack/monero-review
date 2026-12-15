@@ -30,7 +30,9 @@ on:
           - deep
 
   # GitHub delivered about one tick in six when this was on, so sweeps are
-  # dispatched from outside (scripts/dispatch.sh). Restore these two lines to use it.
+  # dispatched from outside (scripts/dispatch.sh, hourly), and a sweep that
+  # reviewed something starts the next itself (the `chain` job). Restore these
+  # two lines to use it.
   # schedule:
   #   - cron: "23,53 * * * *"
 
@@ -77,6 +79,11 @@ env:
   # head, so a burst of pushes gets one review. A first review is never held. 0
   # turns it off.
   SETTLE_MINUTES: 90
+  # A sweep that reviewed a pull request dispatches the next sweep, no sooner
+  # than this many minutes after it started (the `chain` job). 0 turns it off,
+  # and the outside dispatcher's ticks are then the only sweeps. Keep it under
+  # the `chain` job's timeout-minutes.
+  CHAIN_MINUTES: 30
 
   # Programs a review may start. The list does not make the review read-only
   # (awk, sed, find and git can all write files): the bubblewrap sandbox on the
@@ -3229,4 +3236,86 @@ jobs:
             echo "ledger push failed, retry $i"; sleep $((2 ** i))
           done
           echo "::error::could not update $LEDGER_BRANCH; these corrections stay unsuppressed and may be proposed again by a later review"
+          exit 1
+
+  # The next sweep, started by this one, so a backlog drains at one sweep per
+  # CHAIN_MINUTES without an outside tick for every review. Only a sweep that
+  # selected a pull request starts one, so the chain ends at the first sweep that
+  # finds nothing or stands down, and the outside dispatcher's next tick starts
+  # it again. A sweep standing down for a by-number or deep run ends it too.
+  #
+  # Never two chains: the new run waits in the sweep concurrency group until this
+  # one ends, and a tick that arrives meanwhile replaces the waiting run (or is
+  # replaced by it). Both are sweeps with the same inputs, and whichever runs
+  # chains in turn.
+  #
+  # Runs after a failed review too, as the fixed ticks did: the queue gives up on
+  # a head after MAX_ATTEMPTS. The wait is measured from this run's start, so a
+  # run that fails fast still dispatches no faster than CHAIN_MINUTES.
+  chain:
+    needs: [select, review]
+    # A schedule event carries no repository in its payload; it only ever runs on
+    # the default branch. A sweep dispatched on another branch, to test it, does
+    # not chain.
+    if: >-
+      ${{ !cancelled()
+          && inputs.mode != 'deep'
+          && (github.event_name == 'schedule' || inputs.pr == '' || inputs.pr == 'sweep')
+          && (github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+          && needs.select.result == 'success'
+          && needs.select.outputs.prs != '' && needs.select.outputs.prs != '[]' }}
+    runs-on: ubuntu-latest
+    # Above CHAIN_MINUTES, the longest the step below waits.
+    timeout-minutes: 45
+    permissions:
+      # workflow_dispatch is the one event a GITHUB_TOKEN can start a run with.
+      actions: write
+    steps:
+      - name: Dispatch the next sweep
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REF: ${{ github.ref_name }}
+          # This run's inputs, so the chain never changes model or depth. A schedule
+          # tick sends none and gets the dispatch defaults.
+          MODEL: ${{ inputs.model || 'auto' }}
+          MODE: ${{ inputs.mode || 'default' }}
+          REVIEWED: ${{ needs.select.outputs.prs }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${CHAIN_MINUTES:-0}" =~ ^[0-9]+$ ]] || [ "${CHAIN_MINUTES:-0}" -eq 0 ]; then
+            echo "chaining is off (CHAIN_MINUTES=${CHAIN_MINUTES:-})"
+            exit 0
+          fi
+          pace=$((CHAIN_MINUTES * 60))
+
+          # A start time that cannot be read means waiting the whole interval, never
+          # none.
+          wait=$pace
+          started=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_started_at 2>/dev/null) || started=""
+          if [ -n "$started" ] && start=$(date -d "$started" +%s 2>/dev/null); then
+            wait=$(( pace - ($(date +%s) - start) ))
+            echo "run started $started; $(( ($(date +%s) - start) / 60 ))m ago"
+          else
+            echo "::warning::could not read this run's start time; waiting the full ${CHAIN_MINUTES}m"
+          fi
+          if [ "$wait" -gt "$pace" ]; then wait=$pace; fi
+          if [ "$wait" -gt 0 ]; then
+            echo "waiting ${wait}s, so sweeps start at most once every ${CHAIN_MINUTES}m"
+            sleep "$wait"
+          fi
+
+          for i in 1 2 3; do
+            if gh api -X POST "repos/$REPO/actions/workflows/review.yml/dispatches" \
+                 -f ref="$REF" -f 'inputs[pr]=sweep' \
+                 -f "inputs[model]=$MODEL" -f "inputs[mode]=$MODE" >/dev/null; then
+              echo "dispatched the next sweep on $REF ($MODEL, $MODE) after reviewing $REVIEWED (review: $REVIEW_RESULT)"
+              exit 0
+            fi
+            echo "dispatch failed (attempt $i of 3)"
+            if [ "$i" -lt 3 ]; then sleep $((15 * i)); fi
+          done
+          echo "::error::could not dispatch the next sweep; the chain stops until the outside dispatcher's next tick"
           exit 1
