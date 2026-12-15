@@ -1607,7 +1607,8 @@ jobs:
           python3 -I "$RUNNER_TEMP"/harness-scripts/telemetry.py
 
       # Refused calls go to the encrypted transcript on every route; the log gets the
-      # count only.
+      # count and the causes. A cause is a fixed label (redirect, loop, ...), never
+      # the command: a command can show what a private review was looking at.
       - name: Refused tool calls
         if: always()
         env:
@@ -1617,7 +1618,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/private-state"
           python3 -I "$RUNNER_TEMP"/harness-scripts/denials.py \
             > "$RUNNER_TEMP/private-state/denials.txt" 2>&1 || true
-          head -n 1 "$RUNNER_TEMP/private-state/denials.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I "$RUNNER_TEMP"/harness-scripts/denials.py --public 2>/dev/null \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
 
       # The one authority on whether a report publishes. The coverage stamp is the
       # model's claim and is checked against the execution log: a dead fleet writes a

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Print the tool calls a run had refused, from an execution log.
 
-    EXEC_FILE=<path[,path]> python3 scripts/denials.py
+    EXEC_FILE=<path[,path]> python3 scripts/denials.py [--public]
 
 The job log reports only `permission_denials_count`. That number is not
 actionable: two runs of the same PR with the same allowlist showed 0 denials
@@ -11,6 +11,12 @@ a reader of the log can see it.
 
 Parses defensively and never fails the job -- the schema is not documented, and
 a missing list is worth a note, not a red run.
+
+--public prints only the count and the causes, for the job log of a public
+repository. A cause is a label from CAUSES, chosen by pattern, so nothing of a
+refused command reaches that output: a command can show what a review bound
+for the private repository was looking at. The full list goes to the encrypted
+transcript.
 """
 import json
 import os
@@ -189,7 +195,7 @@ def display(what, width=WIDTH):
     return what[:width - 3] + "..."
 
 
-def main():
+def main(public=False):
     # De-duplicate by real path: both passes' logs were written to one path
     # for a while, and counting that file twice would report 24 refused calls
     # where there were 12. The genuine doubling -- a blocked command retried
@@ -213,7 +219,9 @@ def main():
         try:
             data = load(path)
         except Exception as exc:                          # noqa: BLE001
-            print(f"denials: could not read {path}: {exc}", file=sys.stderr)
+            # The message can quote the log.
+            print(f"denials: could not read {path}"
+                  + ("" if public else f": {exc}"), file=sys.stderr)
             continue
         for lst in walk(data):
             for entry in lst:
@@ -222,16 +230,20 @@ def main():
     if not total:
         print("denials: none recorded")
         return
-    print(f"denials: {total} refused tool call(s), {len(seen)} distinct:")
+    print(f"denials: {total} refused tool call(s), {len(seen)} distinct"
+          + ("" if public else ":"))
     causes = collections.Counter()
     for (tool, what), n in seen.most_common():
         hits = classify(what)
         causes.update({h: n for h in hits})
-        print(f"  x{n} [{tool}] {display(what)}")
-        print(f"      cause: {', '.join(hits)}")
+        if not public:
+            print(f"  x{n} [{tool}] {display(what)}")
+            print(f"      cause: {', '.join(hits)}")
 
     print("denial causes: "
           + ", ".join(f"{c}={n}" for c, n in causes.most_common()))
+    if public:
+        return
     answers = {name: fix for name, _, fix in CAUSES}
     for c, _ in causes.most_common():
         if c in answers:
@@ -242,8 +254,9 @@ def main():
 
 
 if __name__ == "__main__":
+    PUBLIC = "--public" in sys.argv[1:]
     try:
-        main()
+        main(PUBLIC)
     except Exception as exc:                              # noqa: BLE001
-        print(f"denials: {exc}", file=sys.stderr)
+        print("denials: failed" if PUBLIC else f"denials: {exc}", file=sys.stderr)
     sys.exit(0)
