@@ -182,6 +182,23 @@ rather than racy, which is a different (often stronger, sometimes weaker) claim
 than the one the first pass made. Name the lock, or name the two call sites that
 run concurrently.
 
+## A peer already buys more lock time per byte
+
+Work a peer can trigger under `m_blockchain_lock` before any proof of work is
+checked is only an amplification if it costs more per attacker byte than what
+an unauthenticated peer can already get for free. The baseline: a
+`NOTIFY_REQUEST_CHAIN` of about 100 bytes naming only the genesis hash makes
+`t_cryptonote_protocol_handler::handle_request_chain`
+(`src/cryptonote_protocol/cryptonote_protocol_handler.inl`) call
+`Blockchain::find_blockchain_supplement` (`src/cryptonote_core/blockchain.cpp`),
+which reads `BLOCKS_IDS_SYNCHRONIZING_DEFAULT_COUNT`
+(`src/cryptonote_config.h`) block hashes and weights under
+`m_blockchain_lock`, with no score and no drop for the peer.
+
+So pre-PoW work under that lock that costs less per attacker byte than this
+request is not a finding on its own. Work that costs more, or that holds the
+lock for longer than one such request, still needs the comparison stated.
+
 ## The divergent path does not ship
 
 For code with multiple implementations of the same computation — interpreter
