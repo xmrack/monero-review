@@ -4,12 +4,12 @@
 
 Automated security review of `monero-project/monero` pull requests. Created by the MAGIC Monero Fund, please [donate](https://donate.magicgrants.org/monero) to help support this effort.
 
-Every 30 minutes a sweep takes the next pull request that needs a review, has Claude read the diff against a
+A sweep takes the next pull request that needs a review, has Claude read the diff against a
 Monero-specific skill, and files what it finds as an issue here. The workflow's own schedule is off,
-because GitHub's scheduler proved unreliable. Instead, a sweep that reviewed a pull request dispatches
-the next sweep itself, 30 minutes after it started (`CHAIN_MINUTES`). The chain stops at the first
-sweep that finds nothing to review, so an hourly dispatch from outside (`scripts/dispatch.sh`) starts it
-again. A pull request already reviewed is reviewed again at a new head only once
+because GitHub's scheduler proved unreliable. Instead, a sweep whose review succeeds dispatches the
+next sweep itself, so a backlog is reviewed one pull request after another. The chain stops at the
+first sweep that finds nothing to review or whose review fails (so far always a Claude usage limit),
+and an hourly dispatch from outside (`scripts/dispatch.sh`) starts it again. A pull request already reviewed is reviewed again at a new head only once
 that head's commit is 90 minutes old. Every finding is attacked by other agents for accuracy and reachability.
 
 ## Run a review

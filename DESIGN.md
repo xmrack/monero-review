@@ -15,7 +15,7 @@ rules themselves live in `.claude/specs/`, `.claude/skills/` and
 - Standard drops the seam pass and the per-unit second look. On the one
   measured deep run those two were 28.1% of the fleet's cost and produced one
   candidate, which the panel refuted unanimously. Standard runs on every
-  upstream pull request, twice an hour.
+  upstream pull request.
 - The 1-1 advocate exists because a tie used to be filed as refuted on one
   verifier's word, and `## Refuted` then told a maintainer the idea had been
   checked and was wrong. At deep, a real defect usually dies to a verifier
