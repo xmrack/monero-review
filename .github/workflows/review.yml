@@ -29,12 +29,11 @@ on:
           - standard
           - deep
 
-  # GitHub delivered about one tick in six when this was on, so sweeps are
-  # dispatched from outside (scripts/dispatch.sh, hourly), and a sweep that
-  # reviewed something starts the next itself (the `chain` job). Restore these
-  # two lines to use it.
-  # schedule:
-  #   - cron: "23,53 * * * *"
+  # Hourly sweep. GitHub has dropped scheduled ticks here before (about one in
+  # six delivered), so scripts/dispatch.sh can still start a sweep by hand, and
+  # a sweep that reviewed something starts the next itself (the `chain` job).
+  schedule:
+    - cron: "23 * * * *"
 
 env:
   UPSTREAM: monero-project/monero
