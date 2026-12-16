@@ -434,8 +434,16 @@ and an atomic counter.
 `prune_worker` only ever deletes from `m_txs_prunable` and
 `m_txs_prunable_tip`; v1 transactions are never pruned and tip blocks
 (`CRYPTONOTE_PRUNING_TIP_BLOCKS` = 5500) are never pruned. Pruned block sync
-(`--sync-pruned-blocks`) starts at `HF_VERSION_DYNAMIC_FEE` (the RingCT fork),
-and `get_pruned_transaction_weight` (`cryptonote_format_utils.cpp`)
+(`--sync-pruned-blocks`) starts at `HF_VERSION_DYNAMIC_FEE` (the RingCT fork)
+and stops at the end of the compiled block-hash area:
+`t_cryptonote_protocol_handler::should_ask_for_pruned_data`
+(`cryptonote_protocol_handler.inl`) also requires a non-zero local pruning
+seed, `m_core.is_within_compiled_block_hash_area()` and
+`m_core.has_block_weights()` for the span (see
+`Blockchain::is_within_compiled_block_hash_area` and
+`Blockchain::has_block_weights` in `blockchain.cpp`), so without compiled
+hashes (fast sync off, or no `PER_BLOCK_CHECKPOINT`) the node never requests
+pruned blocks. `get_pruned_transaction_weight` (`cryptonote_format_utils.cpp`)
 reconstructs weight for every type from `RCTTypeFull` to
 `RCTTypeBulletproofPlus`, Borromean included.
 
