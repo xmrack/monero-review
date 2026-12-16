@@ -253,7 +253,11 @@ Other stated or structural rules:
   blocking acquire there would deadlock.
 - **Nothing held under `m_check_span_queue_mutex` may call a core path that
   takes the txpool lock or `m_incoming_tx_lock`** — the comment in
-  `try_add_next_blocks` says so.
+  `request_missing_objects` (`cryptonote_protocol_handler.inl`), just above
+  where it takes `check_span_lock` on `m_check_span_queue_mutex`, says so
+  (`grep -n m_incoming_tx_lock src/cryptonote_protocol/cryptonote_protocol_handler.inl`).
+  The comment at the `cleanup_on_exit` guard in `try_add_next_blocks` only
+  explains why that guard takes `m_check_span_queue_mutex`.
 - Inside the node: `m_host_fails_score_lock` → `m_blocked_hosts_lock` →
   `m_peerlist_lock` (`add_host_fail` → `block_host` → peerlist eviction).
 - In the pool: `m_transactions_lock` → `m_blockchain` → the LMDB `LockedTXN`.
