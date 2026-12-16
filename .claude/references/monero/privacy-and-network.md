@@ -262,9 +262,19 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   transaction from an inbound Tor peer knows that peer made it.
 - **Eligibility filters an attacker can satisfy.** Stem and noise channels use
   `get_out_connections`: outbound peers claiming a height no more than 2 below
-  ours. Hidden-network peers are never block-synced
-  (`process_payload_sync_data` marks them `state_normal`), so the height is a
-  claim; ProxyMark claimed higher ones to be selected.
+  ours. Hidden-network peers are never block-synced, for two reasons.
+  `process_payload_sync_data` (`cryptonote_protocol_handler.inl`) marks them
+  `state_normal` at handshake and timed sync. And `node_server`'s invoke map
+  (`BEGIN_INVOKE_MAP2(node_server)` in `src/p2p/net_node.h`) runs
+  `is_filtered_command` (`net_node.cpp`) before chaining to the protocol
+  handler, passing only `COMMAND_HANDSHAKE`, `COMMAND_TIMED_SYNC` and
+  `NOTIFY_NEW_TRANSACTIONS` for any non-public zone, so a hidden peer cannot
+  send `NOTIFY_NEW_FLUFFY_BLOCK`, `NOTIFY_RESPONSE_CHAIN_ENTRY` or
+  `NOTIFY_RESPONSE_GET_OBJECTS`; `invoke_notify_to_peer` (`net_node.inl`)
+  refuses the same commands outbound. The orphan branch of
+  `handle_notify_new_fluffy_block`, which has no zone check of its own, is
+  therefore unreachable from Tor or I2P. So the height is a claim; ProxyMark
+  claimed higher ones to be selected.
 - **Distinctive self-advertisement.** ProxyMark identified hidden services by
   their own onion address coming last in timed-sync responses with a live
   `last_seen`. On master `handle_timed_sync` inserts `m_our_address` at a

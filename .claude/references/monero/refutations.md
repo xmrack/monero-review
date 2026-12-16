@@ -158,6 +158,17 @@ one or two callers that both check the precondition. Use the symbol index
 (`cscope -d -L3 <fn>`) to enumerate callers rather than assuming, then read each
 one. A helper with no external caller is not remotely reachable.
 
+## A Tor or I2P peer reaches this protocol handler
+
+Every levin command except `COMMAND_HANDSHAKE`, `COMMAND_TIMED_SYNC` and
+`NOTIFY_NEW_TRANSACTIONS` is dropped for non-public zones by
+`is_filtered_command` (`src/p2p/net_node.cpp`), which `node_server`'s invoke
+map (`BEGIN_INVOKE_MAP2(node_server)` in `src/p2p/net_node.h`) runs before
+`CHAIN_INVOKE_MAP_TO_OBJ_FORCE_CONTEXT(m_payload_handler, ...)` chains to
+`t_cryptonote_protocol_handler`. So a missing `get_zone()` check inside a
+block, chain or txpool-complement handler is not reachable from a hidden peer.
+Check the filter's allowlist before proposing one.
+
 ## The type is wide enough
 
 Before claiming integer overflow, check the actual types involved, including
