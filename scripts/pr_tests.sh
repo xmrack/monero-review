@@ -59,7 +59,8 @@ note ""
 # The image needs the network; nothing from the pull request runs in it.
 docker build -q -t "$IMAGE" - > "$WORK/logs/image.log" 2>&1 <<'EOF' || { note "Build environment failed to build; nothing ran."; tailf "$WORK/logs/image.log"; exit 0; }
 FROM debian:trixie
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80retries \
+    && apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     build-essential cmake pkg-config ccache git ca-certificates python3 \
     libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev \
     libreadline-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev \

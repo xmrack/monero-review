@@ -14,7 +14,14 @@ WORK=${WORK:-$(mktemp -d)}
 COMMIT=$(git -C "$SRC" rev-parse HEAD)
 IMAGE=monero-review-callgraph
 mkdir -p "$OUT" "$WORK/cargo"
-docker build -q -t "$IMAGE" "$HERE" > "$OUT/image.log"
+# Three tries, as a mirror outage can outlast apt's own retries. The log is
+# printed on the last failure: `-q` alone shows only buildkit's summary line.
+for try in 1 2 3; do
+  docker build --progress=plain -t "$IMAGE" "$HERE" > "$OUT/image.log" 2>&1 && break
+  if [ "$try" = 3 ]; then tail -n 60 "$OUT/image.log" >&2; exit 1; fi
+  echo "image build failed (try $try of 3); retrying in $((try * 30))s" >&2
+  sleep $((try * 30))
+done
 box() {
   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS="${JOBS:-}" -e GATE="${GATE:-}" -e COMMIT="$COMMIT" ${CPUS:+--cpus "$CPUS"} \
     --cap-drop ALL --security-opt no-new-privileges --memory 14g --pids-limit 8192 \
