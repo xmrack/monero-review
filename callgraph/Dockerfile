@@ -1,6 +1,9 @@
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
+# Retries: the Ubuntu mirrors fail an occasional fetch, which failed the whole
+# image (apt exit 100) on one pull request in three.
+RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80retries \
+    && apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     build-essential cmake pkg-config git ca-certificates curl python3 python3-venv python3-dev \
     libssl-dev libzmq3-dev libunbound-dev libsodium-dev libunwind-dev \
     libreadline-dev libhidapi-dev libusb-1.0-0-dev libprotobuf-dev \
