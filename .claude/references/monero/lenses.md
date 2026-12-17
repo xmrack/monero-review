@@ -379,6 +379,16 @@ For each defect and each guard the diff adds, check the siblings:
   the JSON RPC (`on_send_raw_tx`) and ZMQ (`DaemonHandler` `SendRawTx`), all
   reaching `core::handle_incoming_tx` with different `relay_method` values,
   plus transactions arriving inside a block (`kept_by_block`).
+- **Local relay:** four paths call `relay_transactions` with `zone::invalid`
+  and so take the anonymity-zone selection in `node_server::send_txs`
+  (`src/p2p/net_node.inl`: an origin other than `zone::invalid` goes public,
+  otherwise anonymity zones): the RPC `on_send_raw_tx`, ZMQ
+  `DaemonHandler::handleTxBlob` (`send_raw_tx` and `send_raw_tx_hex`), the RPC
+  `on_relay_tx` (unrestricted only; ZMQ has no `relay_tx` handler although
+  `zmq_restricted_methods.cpp` lists the name), and the pool retry
+  `core::relay_txpool_transactions`. A guard on local relay has to cover all
+  four. To list them:
+  `grep -n 'relay_transactions(' src/rpc/core_rpc_server.cpp src/rpc/daemon_handler.cpp src/cryptonote_core/cryptonote_core.cpp`.
 - **Blocks:** `handle_notify_new_block`, `handle_notify_new_fluffy_block`,
   the RPC `on_submitblock` and ZMQ `SubmitBlock`, and `blockchain_import`.
 - **Daemon RPC:** the JSON handlers, their binary twins (`on_get_outs` and
