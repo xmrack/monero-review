@@ -315,7 +315,12 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
 - **Noise.** With noise on, `send_noise` sends fixed `CRYPTONOTE_NOISE_BYTES`
   packets every `CRYPTONOTE_NOISE_MIN_DELAY` plus up to
   `CRYPTONOTE_NOISE_DELAY_RANGE` seconds on `CRYPTONOTE_NOISE_CHANNELS`
-  outbound links; real transactions are fragmented into those slots. Stem is
+  outbound links; real transactions are fragmented into those slots.
+  `notify::send_txs` in `levin_notify.cpp` calls
+  `core_->on_transactions_relayed` before its size check
+  (`CRYPTONOTE_MAX_FRAGMENTS * zone_->noise.size() < message.size()`), so a
+  notification larger than `CRYPTONOTE_MAX_FRAGMENTS * CRYPTONOTE_NOISE_BYTES`
+  is marked relayed but never queued, and `send_txs` returns false. Stem is
   downgraded to `local` there; a `fluff_flush` comment says I2P and Tor stand
   in for Dandelion++'s Sybil protection.
 - **Visibility gates.** `matches_category(..., relay_category::legacy)` keeps
