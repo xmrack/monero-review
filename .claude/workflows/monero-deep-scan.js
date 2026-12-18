@@ -37,7 +37,8 @@ export const meta = {
 //     panel then refuted unanimously.
 //   - the third verifier angle, and the advocate re-look that only a
 //     three-angle split can trigger.
-//   - top-tier effort: thinking tokens were 80% of the output bill.
+//   - top-tier effort outside research and Verify: thinking tokens were 80% of
+//     the output bill. Research cells and the panel kept xhigh (Dec 2026).
 // What it keeps: the partition and its coverage check, the deferral
 // adjudicators (cheap, and the only thing standing between an observation
 // somebody wrote down and nobody reading it), and a counted panel.
@@ -588,7 +589,8 @@ const PROFILE = a.profile === 'standard' ? 'standard' : 'deep'
 const BOUNDED = PROFILE === 'standard'
 // The harness's STRATEGIC_MODEL, which PR_CONTEXT.md names for pull requests by
 // MONERO_DEVELOPERS: it models the threats and decides the verdicts (Verify,
-// Re-look, Recheck on master), at effort high, its own starting point. Only a
+// Re-look, Recheck on master), at effort high, its own starting point, unless the
+// call names a level of its own (Re-look asks for max). Only a
 // top-tier model is taken; the harness checks the log for what the Lead passed.
 const strategicArg = typeof a.strategicModel === 'string'
   ? a.strategicModel.replace(/^\s*Strategic model:/i, '').trim() : ''
@@ -603,7 +605,7 @@ const decide = async (prompt, opts, plain) => {
   if (STRATEGIC && !plain) {
     let r = null
     try {
-      r = await agent(prompt, { ...opts, model: STRATEGIC, effort: 'high' })
+      r = await agent(prompt, { ...opts, model: STRATEGIC, effort: opts.effort || 'high' })
     } catch (e) {
       log(opts.label + ': the strategic model failed: ' + String((e && e.message) || e).slice(0, 160))
     }
@@ -730,12 +732,18 @@ const ANGLE_BRIEF = {
   SPEC: 'Compare the code with the construction it implements: the paper or spec, the reference implementation (monero-oxide under rust-deps/, the other language binding, the test vectors). Check scalar reduction, point validity and subgroup, identity and zero cases, transcript binding, nonce generation and reuse across co-signer rounds, and every input whose source is a peer, co-signer or device.',
   OBSERVER: 'Name the observer -- network watcher, remote node, peer, recipient, sender, chain analyst, co-located process -- and what they learn here that they could not learn before. For timing, cache or memory-access leaks, say what the observer measures and how many samples it needs. An observer who already had it is not a finding.',
 }
-// Researchers and verifiers run one tier down at standard. Not a guess: the
-// deep run's own accounting put thinking tokens at 80% of the output bill,
-// and its `high`-effort second-look passes read whole units perfectly well.
-// Spread rather than an `effort: undefined` key, so the deep path passes no
-// effort at all and keeps each agent's own frontmatter default.
+// The rest of the fleet runs one tier down at standard. Not a guess: the deep
+// run's own accounting put thinking tokens at 80% of the output bill, and its
+// `high`-effort second-look passes read whole units perfectly well. Spread
+// rather than an `effort: undefined` key, so the deep path passes no effort at
+// all and keeps each agent's own frontmatter default.
 const EFFORT = BOUNDED ? { effort: 'high' } : {}
+// Except the first-round research cells, the prior-findings pass and the
+// Verify panel, which run at xhigh on both profiles (the agents' own default)
+// and on the strategic model too: they find and decide the findings, and the
+// rest of the fleet only re-reads or files what they produced. The second
+// looks (seams, gap, adjudicate) keep their measured `high`.
+const READ = { effort: 'xhigh' }
 // Set by the Lead when the pull request is merged: the ref holding upstream
 // master, which every surviving finding is read against before it is
 // published.
@@ -1369,7 +1377,7 @@ const researchCell = (cell) => agent(
    'never enters yours.',
   ].join('\n'),
   { label: 'research:' + cell.unit.name + (BOUNDED && !cell.split ? '' : '/' + cell.lens),
-    phase: 'Research', ...EFFORT,
+    phase: 'Research', ...READ,
     schema: CANDIDATES_SCHEMA, agentType: 'monero-researcher' },
 )
 
@@ -1418,7 +1426,7 @@ const priorRead = await parallel(priorBatches.map((batch, bi) => () => agent(
      String(f.body || '').slice(0, 2500).split('\n').map((l) => '    ' + l).join('\n'),
    ].join('\n')).join('\n\n'),
   ].join('\n'),
-  { label: 'research:prior/' + (bi + 1), phase: 'Research', ...EFFORT,
+  { label: 'research:prior/' + (bi + 1), phase: 'Research', ...READ,
     schema: CANDIDATES_SCHEMA, agentType: 'monero-researcher' },
 )))
 
@@ -2207,7 +2215,7 @@ const verifyAngle = (c, angle, plain) => decide(
      'is not test code in that sense: it removes the guard. No attacker today means LOW, not a rejection. "It was already',
      'broken" is a fact about the finding, not a fault in it.',
     ].join('\n'),
-    { label: 'verify:' + c.id + '/' + angle, phase: 'Verify', ...EFFORT,
+    { label: 'verify:' + c.id + '/' + angle, phase: 'Verify', ...READ,
       schema: angle === 'REACHABILITY' ? REACH_VERDICT_SCHEMA : VERDICT_SCHEMA, agentType: 'monero-verifier' },
     plain,
   )
@@ -2371,7 +2379,11 @@ const advocated = await parallel(marginal.map((r) => () => decide(
    'is demonstrably wrong about the code, and cite the line that shows it. If the',
    'rejections hold up, say so -- that is the common and useful answer.',
   ].join('\n'),
-  { label: 'relook:' + r.candidate.id, phase: 'Re-look', schema: ADVOCATE_SCHEMA, agentType: 'monero-verifier' },
+  // Effort max on both profiles and either model: a Re-look runs only for a
+  // near-miss, which is where the panel can lose a real finding, so it is rare
+  // and the one place more reasoning buys coverage directly.
+  { label: 'relook:' + r.candidate.id, phase: 'Re-look', effort: 'max',
+    schema: ADVOCATE_SCHEMA, agentType: 'monero-verifier' },
 )))
 
 const promoted = []
