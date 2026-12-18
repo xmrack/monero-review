@@ -975,7 +975,7 @@ gate_ok=
 for gate_model in ${PR_STRATEGIC#none} "$MODEL"; do
   ( cd "$CACHE" && CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 claude -p "$GATE_PROMPT" \
       --settings "$SANDBOX" \
-      --model "$gate_model" --effort high --max-turns 60 \
+      --model "$gate_model" --effort max --max-turns 60 \
       --permission-mode default --setting-sources project \
       --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git show:*),Bash(git log:*),Bash(git grep:*),Bash(git merge-base:*),Bash(git rev-parse:*),Bash(git cat-file:*),Bash(git ls-tree:*),Bash(git describe:*)" \
       --disallowedTools "Write,Edit,$DENY" --output-format json < /dev/null 2>/dev/null ) \
