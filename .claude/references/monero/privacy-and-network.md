@@ -263,8 +263,10 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
 - **Eligibility filters an attacker can satisfy.** Stem and noise channels use
   `get_out_connections`: outbound peers claiming a height no more than 2 below
   ours. Hidden-network peers are never block-synced
-  (`process_payload_sync_data` marks them `state_normal`), so the height is a
-  claim; ProxyMark claimed higher ones to be selected.
+  (`process_payload_sync_data` marks them `state_normal`, and
+  `is_filtered_command` drops their block and chain commands; see Cross-zone
+  separation), so the height is a claim; ProxyMark claimed higher ones to be
+  selected.
 - **Distinctive self-advertisement.** ProxyMark identified hidden services by
   their own onion address coming last in timed-sync responses with a live
   `last_seen`. On master `handle_timed_sync` inserts `m_our_address` at a
@@ -319,8 +321,12 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   downgraded to `local` there; a `fluff_flush` comment says I2P and Tor stand
   in for Dandelion++'s Sybil protection.
 - **Visibility gates.** `matches_category(..., relay_category::legacy)` keeps
-  stem transactions out of ZMQ (`core::add_new_tx`,
-  `core::on_transactions_relayed`). RPC pool queries use
+  stem transactions out of ZMQ. `core::on_transactions_relayed` tests the
+  relay method it is given. `core::add_new_tx` tests the stored entry
+  (`m_mempool.have_tx(tx_hash, relay_category::legacy)`), not `tvc.m_relay`:
+  `tx_memory_pool::add_tx` leaves `tvc.m_relay` at `none` for a `forward`
+  arrival, and `matches_category` counts `none` as `legacy`, so a gate on
+  `tvc.m_relay` publishes hidden Tor/I2P arrivals. RPC pool queries use
   `allow_sensitive = !request_has_rpc_origin || !restricted`, and
   `on_getblocktemplate` passes `include_sensitive` only when unrestricted;
   `get_txpool_backlog` defaults to broadcast transactions, and
@@ -331,11 +337,17 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   unlock time, so `handle_notify_new_transactions` keeps the connection,
   closing Shi et al.'s connection reset. The authors note double spends then
   map topology; the trade-off was accepted.
-- **Cross-zone separation.** `is_filtered_command` allows only handshake,
-  timed sync and `NOTIFY_NEW_TRANSACTIONS` off the public zone.
+- **Cross-zone separation.** `is_filtered_command` (`net_node.cpp`) allows
+  only handshake, timed sync and `NOTIFY_NEW_TRANSACTIONS` off the public
+  zone, in both directions: `BEGIN_INVOKE_MAP2(node_server)` runs it before
+  any handler, and `invoke_notify_to_peer` runs it before sending.
   `handle_handshake` checks for self-connection only on the public zone, so a
   clearnet peer cannot test a Tor peer id. `get_local_node_data` advertises
-  `my_port` and `rpc_port` only where the zone can ping back.
+  `my_port` and `rpc_port` only where the zone can ping back. Only the public
+  zone advertises `P2P_SUPPORT_FLAGS`: the `network_zone` constructor
+  (`net_node.h`) zeroes `m_config.m_support_flags` and `init_config`
+  sets it for the public zone alone, so flag-gated features (fluffy blocks,
+  tx relay v2) are never negotiated over Tor or I2P.
 
 ### What a PR could break
 
@@ -391,7 +403,9 @@ for public and private zones.
   `sent_addresses` stops repeats on a connection.
 - **Receiving.** `handle_remote_peerlist` rejects more than
   `P2P_MAX_PEERS_IN_HANDSHAKE` as spam and entries from another zone.
-  `sanitize_peerlist` drops IPv4-mapped and unspecified IPv6 addresses
+  `sanitize_peerlist` (`nodetool::sanitize_peerlist` in
+  `src/p2p/net_peerlist.cpp`, shared with the `p2p-peerlist` fuzz target)
+  drops IPv4-mapped and unspecified IPv6 addresses
   (`is_forbidden_ipv6_address`), loopback and local entries, IPv4 entries
   with a zero IP or a port equal to their RPC port, and entries with a
   nonzero `pruning_seed` out of range; it zeroes `last_seen` on the rest. For
@@ -402,8 +416,14 @@ for public and private zones.
   (the filter in `node_server::handle_remote_peerlist`,
   `src/p2p/net_node.inl`). This runs for timed-sync responses from inbound
   peers too.
-- **Bans.** `add_host_fail` blocks after `P2P_IP_FAILS_BEFORE_BLOCK` failures
-  for `P2P_IP_BLOCKTIME`; also `block_host`, `block_subnet`, `--ban-list`,
+- **Bans.** `add_host_fail` adds a weighted score per host, not one per
+  failure: callers pass 1, 5 or `P2P_IP_FAILS_BEFORE_BLOCK` (the bad-PoW
+  drop; `grep -n 'add_host_fail\|drop_connection_with_score('
+  src/cryptonote_protocol/cryptonote_protocol_handler.inl`). It blocks for
+  `P2P_IP_BLOCKTIME` only when the total is strictly greater than
+  `P2P_IP_FAILS_BEFORE_BLOCK`, so one bad-PoW drop does not block by itself.
+  The score never decays; a block resets it to `P2P_IP_FAILS_BEFORE_BLOCK/2`.
+  Also `block_host`, `block_subnet`, `--ban-list`,
   `--enable-dns-blocklist` and unrestricted `set_bans`. After a 2026 DNS
   ban-list update, Rucknium reported about half of honest nodes running it.
 
