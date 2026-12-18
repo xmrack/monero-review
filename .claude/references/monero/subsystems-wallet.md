@@ -174,6 +174,13 @@ ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
   - `get_num_rct_outputs` (`get_output_histogram`) passes raw
     `resp_t.status` to `error::get_histogram_error`, which keeps it out of
     `what()`; it appears only in `to_string()`, which `throw_wallet_ex` logs.
+    Nothing calls `wallet2::get_num_rct_outputs`
+    (`git grep -n get_num_rct_outputs -- src tests contrib`).
+  - `to_string()` is not only logged: `WalletImpl::createTransactionMultDest`
+    and `WalletImpl::createSweepUnmixableTransaction`
+    (`src/wallet/api/wallet.cpp`) catch `wallet_rpc_error` and pass
+    `e.to_string()`, request field included, to `setStatusError`, which the
+    `wallet_api` caller reads.
   - The `get_transaction_pool_hashes.bin` and `get_txpool_backlog` sites
     pass no status at all (`error::get_tx_pool_error` carries none).
 
@@ -450,8 +457,13 @@ data, not logic — but they are no longer all of it.
 key derivation**, and it is logic: a C++ wrapper over libpolyseed
 (`polyseed.cpp`, `data::generate_secret_key` and `data::keygen`), a
 PBKDF2-HMAC-SHA256 implementation injected as the polyseed KDF (`pbkdf2.c`,
-`crypto_pbkdf2_sha256`), and utf8proc normalisation of user phrases and
-passphrases. `src/CMakeLists.txt` adds `mnemonics/polyseed` (target
+`crypto_pbkdf2_sha256`), and utf8proc normalisation of user phrases and of
+the passphrase of an *encrypted* seed: `polyseed_crypt`
+(`external/polyseed/src/polyseed.c`) applies NFKD before PBKDF2. For an
+unencrypted seed, `data::generate_secret_key` skips `crypt()` and passes the
+raw passphrase bytes to `cryptonote::decrypt_key`, with no normalisation.
+Monero core calls `crypt()` only on that copy, so it never creates an
+encrypted polyseed. `src/CMakeLists.txt` adds `mnemonics/polyseed` (target
 `polyseed_wrapper`), which `mnemonics` links publicly.
 `electrum-words.cpp` also has `words_to_bytes_ex`
 (`crypto::ElectrumWords::words_to_bytes_ex`), which decides polyseed versus legacy
