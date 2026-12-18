@@ -476,6 +476,22 @@ before any key-exchange message exists, whatever guards the front ends
 account that skips that function, or an attended caller that does not unlock
 the keys, reopens this.
 
+## A TLS key the daemon failed to store is never served
+
+If `epee::net_utils::store_ssl_keys` returns an error, `core_rpc_server::init`
+in `src/rpc/core_rpc_server.cpp` returns false (the `return !bool(error);`
+after the `store_ssl_keys` call), and the `t_rpc` constructor in
+`src/daemon/rpc.h` turns that into a throw
+(`throw std::runtime_error("Failed to initialize "`). The daemon stops before
+it serves the freshly generated key. So a key file written to disk before a
+failed chmod in `store_ssl_keys` is never used for TLS, and a reader of that
+file learns nothing the daemon relies on.
+
+One limit: `core_rpc_server::init` also loads a key pair a previous run
+stored. A failed store that leaves behind files a later start would load is
+not covered by this; check what `store_ssl_keys` has written at the point it
+fails, on the head you are reviewing.
+
 ---
 
 None of this means "do not report". It means the report must name the guard you
