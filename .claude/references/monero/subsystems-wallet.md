@@ -251,9 +251,18 @@ ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
 - `wallet2` is **not internally thread-safe.** Its only per-instance mutex,
   `m_daemon_rpc_mutex`, serialises the HTTP client only: `NodeRPCProxy`
   writes its cached fields after releasing it (see the wallet side of
-  `errors-and-concurrency.md`). Of the wallet state it guards only
-  `m_pool_info_query_time`
-  (`reset_pool_info_query_time`, `pull_blocks`, `update_pool_state`). The
+  `errors-and-concurrency.md`). Of the wallet state it guards
+  `m_pool_info_query_time` (`reset_pool_info_query_time`, `pull_blocks`,
+  `update_pool_state`, and `wallet2::set_daemon`, which takes the lock and
+  sets `m_pool_info_query_time = 0`), plus the daemon connection settings:
+  the same `set_daemon` lock scope writes `m_daemon_address`,
+  `m_daemon_login`, `m_trusted_daemon` and `m_rpc_version`, and
+  `wallet2::set_proxy` writes `m_proxy` under it (`src/wallet/wallet2.cpp`).
+  Every production caller of `update_pool_state` passes the default
+  `try_incremental=false` declared in `wallet2.h`, so its POOL_ONLY
+  `/getblocks.bin` branch runs only from unit tests; check with
+  `git grep -n 'update_pool_state(' src/` (the `wallet_rpc_server` and
+  `simplewallet` callers pass only `process_txs`). The
   static `default_daemon_address_lock` guards only the process-wide default
   daemon address.
 
