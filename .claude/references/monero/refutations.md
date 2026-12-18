@@ -361,6 +361,15 @@ state into the watch-only file. Its only in-tree caller,
 `get_multisig_status().multisig_is_active` is set; `wallet_rpc_server` and
 `src/wallet/api` do not call it (`git grep -n write_watch_only_wallet src/`).
 
+The same holds for one branch of a called method. `wallet2::update_pool_state`
+takes its incremental `getblocks.bin` POOL_ONLY path only under the guard
+`pool_info_query_time != 0 && try_incremental`, and `try_incremental`
+defaults to `false` in `src/wallet/wallet2.h`. Nothing in the tree outside
+the unit tests passes `true` (`grep -rn 'update_pool_state(' src`), so
+simplewallet and wallet-rpc always go to
+`wallet2::update_pool_state_by_pool_query`. A defect only inside the
+POOL_ONLY branch needs a new caller before anything reaches it.
+
 Two limits, and both matter:
 
 - **`wallet2_api.h` is a PUBLIC header.** External wallets do call these
