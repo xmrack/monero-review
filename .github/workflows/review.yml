@@ -134,7 +134,18 @@ jobs:
       offbranch: ${{ steps.pick.outputs.offbranch }}
       merged: ${{ steps.pick.outputs.merged }}
       open: ${{ steps.pick.outputs.open }}
+      # When the run began, for the footer's wall clock: the review's own T0 starts
+      # after setup and the call graph, which take most of a run. With the attempt,
+      # so a re-run of the review alone does not count the hours since attempt 1.
+      started: ${{ steps.clock.outputs.started }}
+      attempt: ${{ steps.clock.outputs.attempt }}
     steps:
+      - id: clock
+        env:
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+          echo "attempt=$ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1594,6 +1605,9 @@ jobs:
           # One `started` entry per dispatched agent, for the footer's agent count.
           JOURNAL: /home/runner/.claude/projects/*/*/subagents/workflows/*/journal.jsonl
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # The run's start, from `select`, when select ran in this attempt. Empty on
+          # a re-run of failed jobs, and the footer then gives the review's time only.
+          RUN_T0: ${{ needs.select.outputs.attempt == format('{0}', github.run_attempt) && needs.select.outputs.started || '' }}
         run: |
           [ ! -e "$RUNNER_TEMP/tampered" ] || exit 1
           # always() means this runs even if the harness checkout never happened

@@ -278,8 +278,20 @@ def main():
             wall = time.time() - float(t0)
         except ValueError:
             wall = None
-    if wall is not None:
-        bits.append(f"{dur(wall)} wall")
+    # The whole run: setup and the call graph come before T0 and often take
+    # longer than the review, so T0 alone undercounts the wall clock several times
+    # over. Both, when both are known.
+    run_wall = None
+    run_t0 = os.environ.get("RUN_T0")
+    if run_t0:
+        try:
+            run_wall = time.time() - float(run_t0)
+        except ValueError:
+            run_wall = None
+    if run_wall is not None and wall is not None and run_wall >= wall:
+        bits.append(f"{dur(run_wall)} wall ({dur(wall)} review)")
+    elif wall is not None:
+        bits.append(f"{dur(wall)} review")
 
     # De-duplicate: claude-code-action wrote both passes to one path, so an
     # unguarded list could contain the same file twice and merge() would sum a
