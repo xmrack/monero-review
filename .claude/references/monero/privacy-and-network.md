@@ -388,7 +388,13 @@ for public and private zones.
   (`try_ping` in `handle_handshake`) enters the white list.
 - **Sharing.** `get_peerlist_head` with `anonymize` shuffles the whole white
   list, keeps `P2P_DEFAULT_PEERS_IN_HANDSHAKE`, and zeroes `last_seen`;
-  `sent_addresses` stops repeats on a connection.
+  `sent_addresses` stops repeats on a connection. After truncation,
+  `node_server::handle_handshake` and `node_server::handle_timed_sync`
+  (`src/p2p/net_node.inl`) also `remove_if` entries matching
+  `is_forbidden_ipv6_address` (IPv4-mapped and unspecified IPv6), so a
+  filtered reply carries fewer than `P2P_DEFAULT_PEERS_IN_HANDSHAKE` entries.
+  RPC `/get_public_nodes` (`core_rpc_server::on_get_public_nodes`,
+  `src/rpc/core_rpc_server.cpp`) applies no such address filter.
 - **Receiving.** `handle_remote_peerlist` rejects more than
   `P2P_MAX_PEERS_IN_HANDSHAKE` as spam and entries from another zone.
   `sanitize_peerlist` drops IPv4-mapped and unspecified IPv6 addresses
