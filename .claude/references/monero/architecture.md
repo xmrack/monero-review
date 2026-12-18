@@ -139,8 +139,10 @@ is four, not the two that older notes claim.
 4. **`boost::serialization`** — persisted local state, in a dozen-plus
    headers (`git grep -lE 'boost/serialization|boost::serialization|BOOST_CLASS_VERSION' -- src`): the peer list (`src/p2p/net_peerlist_boost_serialization.h`), the
    wallet cache types (`src/wallet/wallet2_basic/wallet2_boost_serialization.h`;
-   `wallet2::load_wallet_cache` reads the current cache with `binary_archive` and falls
-   back to Boost `portable_binary_iarchive` only for older caches),
+   `wallet2::load_wallet_cache` reads the current cache with `binary_archive`; any file
+   that fails the encrypted parse, crafted ones included, falls through to Boost
+   `portable_binary_iarchive` and then `binary_iarchive` over the raw unencrypted
+   bytes, without the wallet's keys; see `trust-boundaries.md`),
    the multisig message store, and a second full description of the tx and
    block types in `src/cryptonote_basic/cryptonote_boost_serialization.h`.
    The wallet *keys* file is not Boost: it is a binary `keys_file_data`

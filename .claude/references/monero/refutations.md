@@ -158,6 +158,17 @@ one or two callers that both check the precondition. Use the symbol index
 (`cscope -d -L3 <fn>`) to enumerate callers rather than assuming, then read each
 one. A helper with no external caller is not remotely reachable.
 
+## A Tor or I2P peer reaches this protocol handler
+
+Off the public zone, `is_filtered_command` (`src/p2p/net_node.cpp`) passes
+only `COMMAND_HANDSHAKE`, `COMMAND_TIMED_SYNC` and `NOTIFY_NEW_TRANSACTIONS`.
+`BEGIN_INVOKE_MAP2(node_server)` (`src/p2p/net_node.h`) runs it before
+`CHAIN_INVOKE_MAP_TO_OBJ_FORCE_CONTEXT(m_payload_handler, ...)` hands the
+command to `t_cryptonote_protocol_handler`. So a block, chain, get-objects or
+txpool-complement handler with no `get_zone()` check is not reachable from a
+hidden peer. Read the filter's allowlist on the head you are reviewing before
+you propose one.
+
 ## The type is wide enough
 
 Before claiming integer overflow, check the actual types involved, including
@@ -383,7 +394,10 @@ it erases the transfers, their key images and public keys, the payments, the
 confirmed transactions and the background-sync records, and crops
 `m_blockchain`; for transfers it keeps, it resets spent/frozen status
 (`set_unspent`, `thaw`) where `m_spent_height` is at or above the fork and
-pops `m_uses` entries from it. The false view is not corrected in place; it is
+pops `m_uses` entries from it. The detach needs a block hash that differs at a
+height the wallet holds: a false tail above an honest node's top survives
+refresh until the honest chain reaches that height (`flows.md` §3, "Refresh
+ends when the node stops advancing"). The false view is not corrected in place; it is
 deleted.
 
 So a corruption that lives only in state at or above the fork height is
@@ -475,6 +489,35 @@ before any key-exchange message exists, whatever guards the front ends
 (simplewallet, wallet RPC, `src/wallet/api/`) apply. A new path to a multisig
 account that skips that function, or an attended caller that does not unlock
 the keys, reopens this.
+
+## An address string cannot carry an identity or torsioned key
+
+`get_account_address_from_str` (`src/cryptonote_basic/cryptonote_basic_impl.cpp`)
+calls `check_address`, which rejects a spend or view key that is the identity
+or outside the prime-order subgroup. Every path that parses an address string
+inherits this: transfer destinations, `core_rpc_server::on_start_mining`. A
+finding that needs such a key as a destination must name a path that builds
+`account_public_address` without the parser.
+
+For multisig, `m_multisig_pubkey` is `rct::identity()` from the
+`multisig_account` constructor until the last main key-exchange round
+(`multisig_account_kex_impl.cpp`), so the parser refuses an address taken
+before then. It does not cover the post-kex verification round:
+the aggregate key is already set but `multisig_is_ready()` is false. Only the
+`is_ready` checks in wallet RPC, `wallet_api` and simplewallet keep that
+address from being shown; `wallet2` itself does not.
+
+## A TLS key the daemon failed to store is not served
+
+`core_rpc_server::init` returns `!bool(error)` after
+`epee::net_utils::store_ssl_keys`, and the `t_rpc` constructor
+(`src/daemon/rpc.h`) throws when `init` fails, so the daemon stops before
+serving a key it could not store. `store_ssl_keys`
+(`contrib/epee/src/net_ssl.cpp`) creates the `.key` with mode `0600` through
+`file_io_utils::detail::save_fd_to_file`, which refuses a symlink or
+non-regular target, so a later `permissions` failure does not leave the key
+world-readable. Two limits: the Windows branch ignores the mode, and a failure
+after both `.key` and `.crt` exist leaves a pair the next start loads.
 
 ---
 

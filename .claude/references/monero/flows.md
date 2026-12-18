@@ -237,7 +237,12 @@ value); process → ZMQ subscribers and `--block-notify` (step 11, fired
 12. **`levin::notify::send_txs`** — `src/cryptonote_protocol/levin_notify.cpp`,
     via `relay_transactions` → `node_server::send_txs`. A zone with noise
     enabled (Tor/I2P) sends fixed-size fragmented covert messages; otherwise
-    the public zone uses Dandelion++ stem or fluff by epoch.
+    the public zone uses Dandelion++ stem or fluff by epoch. A Tor/I2P zone
+    with noise off (`--tx-proxy ...,disable_noise`) skips Dandelion++: the
+    `stem`/`forward`/`local` case falls through to `relay_method::fluff`,
+    `fluff_notify` sends to outbound connections only, and
+    `on_transactions_relayed` records the original method, so the tx stays
+    out of `relay_category::broadcasted`.
 13. **`tx_memory_pool::get_block_template_backlog`**, called from
     `Blockchain::create_block_template`, which pops the last selected tx and
     retries if `construct_miner_tx` fails. Walks
@@ -356,6 +361,13 @@ control. The daemon is untrusted and the keys are in the process.
   funds from the wallet's view silently.
 - `m_max_reorg_depth` (`src/wallet/wallet2.h`) is a **wallet** bound. The
   daemon has no maximum reorg depth at all.
+- **Refresh ends when the node stops advancing, not at the node's top.**
+  `wallet2::refresh` leaves its loop when a reply's start height repeats
+  (`blocks_start_height == next_blocks_start_height`); `current_height` from
+  `pull_blocks` only stops prefetching (`last`). `process_parsed_blocks`
+  calls `handle_reorg` only when a block hash differs, so a node whose chain
+  is a shorter prefix of the wallet's ends refresh successfully and leaves
+  the wallet's longer tail in place.
 
 ---
 
@@ -609,11 +621,11 @@ reaches disk only through `store_config`, and `Blockchain::deinit` joins
   deciding whether a reorg happens. They enter as `relay_method::block`, so
   `add_tx` skips the fee, extra-size, unlock-time and key-image-conflict
   checks.
-- A Tor or I2P peer never starts a sync, but its claimed height still
-  counts: `process_payload_sync_data` stores `m_remote_blockchain_height`
-  before the non-public early return, and `on_connection_close` recomputes
-  the target over every zone's connections, so a hidden-zone peer can keep
-  the target from falling.
+- A Tor or I2P peer never starts a sync and does not set the target.
+  `process_payload_sync_data` stores its `m_remote_blockchain_height`, then
+  marks it `state_normal` before any target logic; `on_connection_close`
+  recomputes the target from handshake-complete public-zone peers only; and
+  `is_filtered_command` drops its block and chain commands.
 
 ---
 

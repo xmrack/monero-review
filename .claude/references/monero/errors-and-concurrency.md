@@ -252,8 +252,15 @@ Other stated or structural rules:
   adder takes `m_check_span_queue_mutex` in its `cleanup_on_exit` guard, so a
   blocking acquire there would deadlock.
 - **Nothing held under `m_check_span_queue_mutex` may call a core path that
-  takes the txpool lock or `m_incoming_tx_lock`** — the comment in
-  `try_add_next_blocks` says so.
+  takes the txpool lock or `m_incoming_tx_lock`** — the comment beside the
+  `m_check_span_queue_mutex` acquire in `request_missing_objects` says so
+  (`grep -n "If any of the functions below acquire"
+  src/cryptonote_protocol/cryptonote_protocol_handler.inl`). The hazard is
+  the locks held across a batch: `Blockchain::prepare_handle_incoming_blocks`
+  takes `m_tx_pool.lock()` and keeps it until
+  `cleanup_handle_incoming_blocks`, but holds `m_blockchain_lock` only for its
+  own scope. A call that takes only `m_blockchain_lock` (e.g.
+  `core::have_block`) is not that hazard.
 - Inside the node: `m_host_fails_score_lock` → `m_blocked_hosts_lock` →
   `m_peerlist_lock` (`add_host_fail` → `block_host` → peerlist eviction).
 - In the pool: `m_transactions_lock` → `m_blockchain` → the LMDB `LockedTXN`.
@@ -283,6 +290,14 @@ variable name is fixed, so two in one scope is a redefinition error.
   most one handler runs at a time; across connections they run in parallel on
   the shared worker threads, and a handler on one connection can act on others
   (relay, `drop_connection`, `for_each_connection`).
+  `connection<T>::request_callback` (`abstract_tcp_server2.inl`) posts queued
+  callbacks to `connection_basic::strand_` too, holding `self`. The only
+  caller of `on_connection_close` is `async_protocol_handler_config::del_connection`,
+  called from `~async_protocol_handler`; the handler is a member of the
+  connection (`service_endpoint`), so it runs after every queued handler and
+  callback has dropped its `shared_from_this` reference, and after
+  `del_connection` has removed the connection from `m_connects`. No handler
+  or callback for that connection runs after its `on_connection_close`.
 - **Dandelion++** (`src/cryptonote_protocol/levin_notify.cpp`): per-zone
   state (`zone::map`, `fluffing`, `flush_callbacks`, and the per-connection
   `fluff_txs` and `flush_time` in `zone::contexts`) is **strand-confined and
