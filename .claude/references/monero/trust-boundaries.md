@@ -212,12 +212,20 @@ daemon chose, after the epee HTTP client
 
 The daemon decides more than block contents. It chooses the **decoys**
 (`get_output_distribution`, `get_outs`), the **fee** (`get_fee_estimate`), the
-height, and the transactions behind proofs (`check_tx_proof`,
-`check_spend_proof`, `check_reserve_proof` fetch them). It also sees the IP,
-the timing and the transactions the wallet submits. Ask of each value the
-wallet takes: what does it do if the node lies? Fetched transactions are not
-all authenticated by hash: for a pruned v1 entry, `get_pruned_tx`
-(`wallet2.cpp`, "for v1, we trust the daemon") takes the hash from the reply.
+height, and the inputs proofs are checked against. It does not choose the
+transactions behind the proofs: `wallet2::get_tx_for_proof` and
+`wallet2::check_reserve_proof` throw when the fetched transaction's hash
+differs from the requested txid, and refetch a pruned v1 transaction unpruned
+so the wallet computes the hash itself. It does choose the ring members
+`wallet2::check_spend_proof` verifies against (the `/get_outs.bin` reply's
+`res.outs`, fed to `check_ring_signature` and never bound to the transaction),
+and the spent status (`/is_key_image_spent`) and `in_pool` flag
+(`gettx_res.txs[i].in_pool`) `wallet2::check_reserve_proof` reports. It also
+sees the IP, the timing and the transactions the wallet submits. Ask of each
+value the wallet takes: what does it do if the node lies? Fetched transactions
+are not all authenticated by hash: outside the proof paths above, for a pruned
+v1 entry, `get_pruned_tx` (`wallet2.cpp`, "for v1, we trust the daemon") takes
+the hash from the reply.
 
 The threat model that matters: a user runs a GUI wallet or `wallet-rpc` against
 a public remote node. Anything the node can say that corrupts wallet memory,
