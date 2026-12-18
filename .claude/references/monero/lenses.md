@@ -307,6 +307,18 @@ Ask whether one attacker can fill the lists or every outgoing slot, avoid a
 ban (a different port, IPv6 neighbours, a subnet), or get honest peers banned.
 That is an eclipse: the node then sees only the attacker's chain and pool.
 
+Look also at the parsers for peer-supplied network addresses: any peer
+controls the host string in a peerlist entry, which reaches
+`net::tor_address::_load` (`src/net/tor_address.cpp`) and
+`net::i2p_address::_load` (`src/net/i2p_address.cpp`) through the
+`network_address` KV map in `contrib/epee/include/net/net_utils_base.h`
+(`serialize_addr<net::tor_address>`, `serialize_addr<net::i2p_address>`).
+`_load` checks the length against the fixed `host_` buffer, then runs
+`host_check` (`host_check_b32` / `host_check_human` for I2P), which strips the
+TLD with `remove_suffix(sizeof(tld) - 1)` after `ends_with(tld)`; `memcpy` then
+copies the host into `host_`. A change to that order, the buffer size or the
+TLD handling is a `memory-safety` question on attacker input.
+
 ## fail-open
 
 Look anywhere a check returns: `catch (...)`, `try { ... } catch` around
