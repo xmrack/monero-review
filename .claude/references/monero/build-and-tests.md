@@ -108,6 +108,20 @@ Each package `.mk` pins a **source URL and a SHA-256**. Changing either is a
 supply-chain change. `contrib/depends/README.md` and `packages.md` describe the
 mechanism.
 
+The language standard is set once: `contrib/depends/Makefile` sets
+`C_STANDARD` and `CXX_STANDARD` with `?=`, and `hosts/<os>.mk` passes them as
+`-std=$(C_STANDARD)` / `-std=$(CXX_STANDARD)` to every host package (boost,
+protobuf, zeromq and the C libraries), e.g. `linux_CXXFLAGS=-pipe -std=$(CXX_STANDARD)`
+in `hosts/linux.mk` (likewise `darwin.mk`, `freebsd.mk`, `android.mk`,
+`mingw32.mk`). Native packages get no `-std`. The `Makefile` and
+`hosts/<os>.mk` are in `meta_depends`, so they are hashed into each package's
+recipe hash (`int_get_build_recipe_hash` in `funcs.mk`): editing them rebuilds
+every release dependency. A command-line override such as
+`make CXX_STANDARD=...` does not change the build id (`int_get_build_id`:
+`build_id_long` holds the version, recipe hash, release type, deps and
+`id_string`, not `CXXFLAGS`), so a cached artifact built with the old standard
+is reused.
+
 ## `contrib/guix` — the reproducible release build
 
 `manifest.scm`, `guix-build`, `guix-attest`, `guix-verify`, `guix-clean`,
