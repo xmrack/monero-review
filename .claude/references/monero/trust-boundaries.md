@@ -559,6 +559,21 @@ signed hashes.
   behind `--proxy` without `--proxy-allow-dns-leaks` (`core::is_dns_allowed`),
   and refuses to download over an existing `path` (checked with
   `symlink_status`) whose SHA-256 differs from the announced hash.
+- **OpenAlias.** `tools::dns_utils::addresses_from_url` (with
+  `address_from_txt_record`, `src/common/dns_utils.cpp`) takes TXT answers
+  whatever their DNSSEC status and reports that status as `dnssec_status`;
+  the caller's confirmation callback decides. The wallet RPC handlers
+  (`validate_transfer`, `on_verify`, `on_add_address_book`,
+  `on_edit_address_book`, `on_validate_address` in `wallet_rpc_server.cpp`)
+  and monerod's `t_command_parser_executor::start_mining` pass lambdas that
+  refuse any status other than `dnssec_status::valid`. simplewallet's
+  `oa_prompter` shows the status and the first address, then asks the user.
+  `WalletManagerImpl::resolveOpenAlias` (`src/wallet/api/wallet_manager.cpp`)
+  returns the first address unparsed with a `dnssec_valid` flag, so the API
+  caller decides. Whoever controls the TXT answer controls the address string
+  that reaches the prompt: the domain owner, or an on-path resolver when
+  DNSSEC is missing or bogus. Callers:
+  `git grep -n get_account_address_from_str_or_url -- src`.
 - **DNS checkpoints are fetched on mainnet without
   `--enforce-dns-checkpointing`.** The flag only adds the fetch at init.
   During sync `core::update_checkpoints` fetches hourly unless
