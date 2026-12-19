@@ -200,6 +200,16 @@ ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
   and passphrase with a chacha20 keystream) and then `decrypt_viewkey` to undo
   the view-key part; `wallet2::decrypt_keys` does the reverse. Both first call
   `verify_password_with_cached_key`. The names describe the spend key only.
+- **In-memory key encryption runs only for wallets built with
+  `unattended=false`.** `wallet2::setup_keys` encrypts when
+  `m_ask_password == AskPasswordToDecrypt && !m_unattended && !m_watch_only`.
+  `monero-wallet-cli` passes `false` (`tools::wallet2::make_new(vm, false, ...)`
+  in `simplewallet.cpp`); the wallet API (`WalletImpl::WalletImpl` in
+  `src/wallet/api/wallet.cpp`, `new tools::wallet2(..., kdf_rounds, true)`,
+  used by the GUI) and `monero-wallet-rpc` (`make_from_file(vm, true, ...)` and
+  `make_new(vm2, true, ...)` in `wallet_rpc_server.cpp`) pass `true`, so their
+  spend keys stay in plaintext and anything derived from `m_account`'s keys
+  after `setup_keys` is stable across sessions.
 - **simplewallet output can reach the log file.** `success_msg_writer` also
   writes to the `msgwriter` log category; `tools::unlogged_success_msg_writer`
   (`src/common/scoped_message_writer.h`) does not, and is used for multisig
@@ -268,8 +278,16 @@ ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
 (height, fees, hard forks): height and `get_info` are re-fetched after 30
 seconds, the fee estimate per height, and the version and hard-fork data only
 after `invalidate()`. `ringdb.cpp` is a separate
-LMDB store of previously used rings keyed by the chacha-encrypted key image, so re-spending an
-output reuses its ring. `ringdb::get_rings` does not stop at a missing key
+LMDB store of rings keyed by the chacha-encrypted key image. Three writers fill
+it: `wallet2::get_outs` saves every ring it builds (`set_rings(rings, false)`
+after the outs loop) before the user confirms; `wallet2::commit_tx` adds them
+again before relay; and `wallet2::process_outgoing` calls `add_rings(tx)` for
+every block transaction spending a wallet key image, overwriting the stored
+ring with whatever that transaction carries (`ringdb::add_rings` →
+`store_relative_ring` → `mdb_put` with flags 0). `wallet2::detach_blockchain`
+removes none of them (no `remove_rings` call). `wallet2::get_outs` reuses a
+stored ring even when it lacks the real output, logging only an `MWARNING`
+(the `own_found` check), and saves the merged result uncapped. `ringdb::get_rings` does not stop at a missing key
 image: its `MDB_NOTFOUND` branch does `all_outs.emplace_back(); continue;`, so
 it returns true with one entry per key image (empty = not found) and throws on
 LMDB or decode errors. Callers treat empty as absent — `ringdb::get_ring` via
