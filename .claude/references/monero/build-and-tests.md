@@ -108,6 +108,17 @@ Each package `.mk` pins a **source URL and a SHA-256**. Changing either is a
 supply-chain change. `contrib/depends/README.md` and `packages.md` describe the
 mechanism.
 
+Every package actually has two sources: its own `_download_path`, and
+`FALLBACK_DOWNLOAD_PATH` (default `https://downloads.getmonero.org/depends-sources`,
+set by `FALLBACK_DOWNLOAD_PATH ?=` in `contrib/depends/Makefile`). In
+`contrib/depends/funcs.mk`, `define fetch_file` tries the fallback whenever
+the primary fetch fails, **including on a SHA-256 mismatch**: the
+`$(build_SHA256SUM) -c` step in `define fetch_file_inner` sits inside the `&&`
+chain that the `||` fallback catches. Both copies are checked against the same
+`_sha256_hash`. So a passing CI or Guix build does not show that a new pin
+matches the upstream file; check a pin change against upstream's own signed
+checksums.
+
 ## `contrib/guix` — the reproducible release build
 
 `manifest.scm`, `guix-build`, `guix-attest`, `guix-verify`, `guix-clean`,
