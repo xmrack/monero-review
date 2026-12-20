@@ -601,6 +601,13 @@ bridge (`STREAM ACCEPT`) and handed to `boosted_tcp_server::add_connection`
 with `is_income = true`, the bytes read past the SAM reply passed as
 `initial_data`, and the remote I2P destination taken from that reply. The
 inbound key is persisted as `i2p_private_key` in the data directory.
+Inbound is on by default (`get_i2p_sam_config` in `src/p2p/net_node.cpp`):
+with no limit given, the I2P zone's inbound limit is unlimited, as with
+`--anonymous-inbound` and `--in-peers` — `node_server::set_max_in_peers`
+stores the int64 -1 into the uint32 `max_in_connection_count`
+(`src/p2p/p2p_protocol_defs.h`), which `node_server::is_host_limit` compares
+against (`git grep -n max_in_connection_count src/p2p`). The persistent
+inbound address is advertised in timed-sync replies on outbound I2P links.
 
 **Peer lists.** White (verified), gray (heard about), anchor (eclipse
 resistance). An address enters the white list only after a successful outbound
