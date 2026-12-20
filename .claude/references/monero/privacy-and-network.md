@@ -271,7 +271,18 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   their own onion address coming last in timed-sync responses with a live
   `last_seen`. On master `handle_timed_sync` inserts `m_our_address` at a
   random position with `last_seen` 0, once per connection
-  (`sent_addresses`).
+  (`sent_addresses`; the `outgoing_to_same_zone` insert in
+  `node_server::handle_timed_sync`, `src/p2p/net_node.inl`). Who sets that
+  address matters: `--anonymous-inbound` sets it explicitly, but `--i2p-sam`
+  sets it by default. Inbound is on unless the option's third field is 0
+  (`max_in_connections(-1)` in the `i2p_sam_config` constructor,
+  `src/p2p/net_node.h`), and the `set_destination_handler` lambda in
+  `node_server::handle_command_line` stores the persistent destination. So a
+  default `--i2p-sam` node advertises that address on every outbound I2P
+  link, including the noise channels carrying its own transactions.
+  `--hide-my-port` does not suppress it:
+  `git grep -n m_hide_my_port src/p2p/net_node.inl` shows it read only for
+  the public zone.
 - **Message timing as a covert channel.** ProxyMark watermarked circuits by
   varying how often it sent timed-sync and other requests. The handlers do not
   limit that rate. The authors propose fixed rates and no timed sync before

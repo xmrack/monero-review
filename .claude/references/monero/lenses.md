@@ -358,6 +358,16 @@ Ask whether a crash mid-write loses the keys file, whether a file is created
 world-readable, whether a symlink or a path from RPC input redirects a write,
 and whether a temp file holds a secret.
 
+On Windows the default data directory is machine-wide:
+`tools::get_default_data_dir` uses `CSIDL_COMMON_APPDATA` via
+`tools::get_special_folder_path`
+(`grep -n CSIDL_COMMON_APPDATA src/common/util.cpp`), i.e. `C:\ProgramData\bitmonero`, and the
+`arg_data_dir` default in `src/cryptonote_core/cryptonote_core.cpp` calls it.
+A file created there without an explicit security descriptor inherits
+ProgramData's read access for all local users. On Windows
+`boost::filesystem::permissions` only toggles the read-only attribute, so a
+mode-based restriction does nothing.
+
 ## unsafe-defaults
 
 Look at `rpc_args.cpp` (`confirm_external_bind`, SSL options),
