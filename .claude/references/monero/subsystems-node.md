@@ -112,7 +112,13 @@ limit (`is_host_limit`) are virtuals called from
 (`is_income`). The I2P SAM inbound handler (a lambda in
 `node_server::handle_command_line`) receives bytes before `start_internal`
 and runs both checks itself; `start_internal` then checks again. The daemon
-implements both in `node_server`. The RPC server's limit
+implements both in `node_server`. `node_server::is_host_limit`
+(`src/p2p/net_node.inl`) refuses every inbound Tor/I2P connection while
+`m_payload_handler.is_synchronized()` is false, and
+`t_cryptonote_protocol_handler::is_synchronized`
+(`src/cryptonote_protocol/cryptonote_protocol_handler.h`) is
+`!no_sync() && m_synchronized` — so a node run with `--no-sync` refuses
+anonymous inbound for the whole run. The RPC server's limit
 is `http_server_impl_base::is_host_limit`; it has no filter of its own —
 `core_rpc_server::init` installs the `node_server`
 (`set_connection_filter(&m_p2p)`). Any HTTP 500 sets `m_want_close`
