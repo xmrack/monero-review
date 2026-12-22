@@ -328,8 +328,16 @@ control. The daemon is untrusted and the keys are in the process.
 
 **What the wallet takes on trust from the daemon, and cannot check:**
 
-- `m_global_output_index`, copied verbatim from `res.output_indices`. Unused
-  during scanning; used later to build ring offsets when spending.
+- `m_global_output_index`, copied verbatim from `res.output_indices`. Scanning
+  uses it: when `m_track_uses` or background sync is on,
+  `wallet2::process_new_transaction` (the
+  `if (!pool && (m_track_uses || (m_background_syncing && it == m_key_images.end())))`
+  block) compares every input's ring offsets with `td.m_global_output_index`
+  (`offset == td.m_global_output_index`), directly or through the
+  `output_tracker_cache` keyed by `(amount, m_global_output_index)`. That
+  match fills `m_uses` and decides which "plausibly spent" txs background
+  sync stores for replay. Spending later uses it to build ring offsets. See
+  `grep -n 'm_global_output_index' src/wallet/wallet2.cpp`.
 - The RCT output distribution (flow 2, step 4).
 - Block timestamps, used by `should_skip_block`.
 - **The pairing of a served tx blob with the block's `tx_hashes` entry.** The
