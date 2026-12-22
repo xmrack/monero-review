@@ -358,6 +358,20 @@ non-nested transaction spins forever. Both existing resize paths
 (`BlockchainLMDB::do_resize` and `lmdb_resized`) contain `throw0` calls in that
 window.
 
+**The resize barrier covers only threads that hold an `mdb_txn_safe` count.**
+Two cases in `src/blockchain_db/lmdb/db_lmdb.cpp` fall outside it:
+
+- `lmdb_resized`, which runs when another process grew the database, takes the
+  gate while its caller is still counted, so two threads that both get
+  `MDB_MAP_RESIZED` wait on each other.
+- `BlockchainLMDB::need_resize`, `BlockchainLMDB::do_resize` and
+  `BlockchainLMDB::sync` call `mdb_env_info`, `mdb_env_stat` or `mdb_env_sync`
+  with no count, and those read the mapped meta pages (`mdb_env_pick_meta` and
+  its callers in `external/db_drivers/liblmdb/mdb.c`).
+
+`m_synchronization_lock` separates `do_resize` from `store_blockchain`, but
+`lmdb_resized` does not take it (`git grep -n m_synchronization_lock -- src`).
+
 **Waiting for `m_blockchain_lock` inside an LMDB read transaction can
 deadlock.** `Blockchain::prepare_handle_incoming_blocks` holds the lock and
 calls `batch_start`, whose resize waits for every read transaction to end.
