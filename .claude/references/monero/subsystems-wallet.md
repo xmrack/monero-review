@@ -422,8 +422,8 @@ changes the trust posture of every GUI user.
 **Traps.** `Wallet2CallbackImpl` — the whole GUI notification bridge — is
 *defined* in `wallet.cpp` and only forward-declared in `wallet.h`. There are
 two unrelated `Wallet::init` functions (a static logging bootstrap and an
-instance daemon binding). `tr(x)` is defined as `(x)` here — unlike
-simplewallet, nothing is translated. `m_password` is a plain `std::string`
+instance daemon binding). `tr(x)` is defined as `(x)` here — nothing is
+translated (nor is it in simplewallet; see below). `m_password` is a plain `std::string`
 member, exposed verbatim by `getPassword()`, never wiped. `loadUnsignedTx`
 returns a heap pointer the API gives no disposal method for. `use_ssl` is
 forwarded and then never read.
@@ -441,8 +441,12 @@ needs it.
 confirmation prompts. The prompts are the point — this is the only consumer
 where "the user would notice" is a real control, and it is only a control if
 the prompt is actually shown. A flow that batches or automates past a prompt
-turns that defence into nothing. `tr()` here **is** a real translation hook,
-unlike in `wallet_api`.
+turns that defence into nothing. `tr()` here is a no-op, like every other
+`tr()` in the tree: `simple_wallet::tr` (`src/simplewallet/simplewallet.h`)
+forwards to `i18n_translate(str, "cryptonote::simple_wallet")`, and
+`i18n_translate` (`src/common/i18n.h`) is `return str;` — `git grep -n i18n_translate -- src`
+finds no other definition. Every prompt and message is the compiled-in English
+literal; no translation file reaches the console.
 
 `LOCK_IDLE_SCOPE()` (defined at the top of `simplewallet.cpp`) is what
 serialises the idle refresh thread against user commands — `wallet2` does
