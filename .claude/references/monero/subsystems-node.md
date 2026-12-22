@@ -359,8 +359,15 @@ consumes).
   the tip); `handle_alternative_block` uses `get_ideal_version(block_height)`.
   Mixing them up changes verdicts.
 - `update_next_cumulative_weight_limit()` must run after every height change
-  and every fork transition — `m_current_block_cumul_weight_median` is what
-  `validate_miner_transaction` bounds the reward against.
+  and every fork transition — from `HF_VERSION_EFFECTIVE_SHORT_TERM_MEDIAN_IN_PENALTY`
+  on, `m_current_block_cumul_weight_median` is what
+  `validate_miner_transaction` bounds the reward against. Below that version
+  it instead takes the plain median of the last
+  `CRYPTONOTE_REWARD_BLOCKS_WINDOW` block weights from
+  `get_last_n_blocks_weights` (see `Blockchain::validate_miner_transaction`
+  in `src/cryptonote_core/blockchain.cpp`, which branches on
+  `version >= HF_VERSION_EFFECTIVE_SHORT_TERM_MEDIAN_IN_PENALTY` before
+  calling `get_block_reward`).
 - The difficulty window cache is only valid for a single-block advance.
 - An alt block's cumulative difficulty is 128-bit but `alt_block_data_t` stores
   it as two `uint64_t`s; the split and the reassembly must stay inverse.
