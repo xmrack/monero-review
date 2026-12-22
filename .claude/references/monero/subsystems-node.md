@@ -515,13 +515,21 @@ or a transaction", plus the reverse.
 2000: `NEW_BLOCK` 2001, `NEW_TRANSACTIONS` 2002, `REQUEST_GET_OBJECTS` 2003,
 `RESPONSE_GET_OBJECTS` 2004, `REQUEST_CHAIN` 2006, `RESPONSE_CHAIN_ENTRY`
 2007, `NEW_FLUFFY_BLOCK` 2008, `REQUEST_FLUFFY_MISSING_TX` 2009,
-`GET_TXPOOL_COMPLEMENT` 2010. **2005 is unallocated** — counting structs gives
-the wrong id.
+`GET_TXPOOL_COMPLEMENT` 2010, `NOTIFY_TX_POOL_HASH` 2011,
+`NOTIFY_REQUEST_TX_POOL_TXS` 2012. **2005 is unallocated** — counting structs
+gives the wrong id. The last two are transaction relay v2: the first announces
+transaction hashes, the second asks for those transactions by hash with a
+nonce. Their handlers are `handle_notify_tx_pool_hash` and
+`handle_request_tx_pool_txs`.
 
 **The handler** is `cryptonote_protocol_handler.inl`, the real
 implementation. `cryptonote_protocol_handler-base.cpp` contains just a
 vestigial network-throttle base class (the directory's other `.cpp` files are
-`block_queue.cpp` and `levin_notify.cpp`). `block_entry_utils.h` holds
+`block_queue.cpp`, `levin_notify.cpp` and `request_manager.cpp`). The
+`request_manager` class (`request_manager.h`) tracks which announced
+transaction hashes were requested from which peer, caps the queue per peer,
+times requests out and reports peers to drop; its container type,
+`request_container`, is in `txrequestqueue.h`. `block_entry_utils.h` holds
 `make_pool_supplement_from_block_entry`, which turns the transaction blobs
 in a `block_complete_entry` into a `pool_supplement` (count checked against
 the block's tx hashes, pruned blobs only when allowed, `max_size_check`
@@ -544,9 +552,11 @@ the comment says so.
 
 **Traps.**
 
-- **The nine handlers have no callers grep will find** — they are reached
+- **The notify handlers have no callers grep will find** — they are reached
   through `HANDLE_NOTIFY_T2` (the one exception is
   `handle_notify_new_fluffy_block`, called from `handle_notify_new_block`).
+  List them with
+  `git grep -n HANDLE_NOTIFY_T2 -- src/cryptonote_protocol/cryptonote_protocol_handler.h`.
 - **`NOTIFY_NEW_BLOCK` has no independent implementation**: it converts to a
   fluffy request and tail-calls the fluffy handler. The two commands carry
   different size caps.

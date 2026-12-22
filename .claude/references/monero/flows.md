@@ -47,21 +47,23 @@ attacker-exposed sequence in the daemon.
    (`levin_base.h`) carries `m_cb`, a `uint64_t` body length **read straight
    off the wire — the first attacker-controlled length in the daemon**. It is
    checked against `min(max_packet_size, get_max_bytes(command))`.
-   `cryptonote_connection_context::get_max_bytes`
-   (`src/cryptonote_basic/connection_context.cpp`) is the per-command table:
+   The `constexpr` function `get_command_max_bytes`
+   (`src/cryptonote_basic/connection_context.h`) is the per-command table, and
+   `cryptonote_connection_context::get_max_bytes` only forwards to it:
    handshake and timed_sync 64 KiB, ping and support_flags 4 KiB,
-   `NEW_BLOCK` / `NEW_TRANSACTIONS` / `RESPONSE_GET_OBJECTS` 128 MB,
+   `NEW_BLOCK` / `NEW_FLUFFY_BLOCK` / `NEW_TRANSACTIONS` /
+   `RESPONSE_GET_OBJECTS` 128 MB,
    `REQUEST_GET_OBJECTS` 2 MB, `REQUEST_CHAIN` 512 kB,
-   `RESPONSE_CHAIN_ENTRY` 4 MB, `NEW_FLUFFY_BLOCK` 4 MB,
+   `RESPONSE_CHAIN_ENTRY` 4 MB,
    `REQUEST_FLUFFY_MISSING_TX` 1 MB, `GET_TXPOOL_COMPLEMENT` 4 MB,
+   `NOTIFY_TX_POOL_HASH` and `NOTIFY_REQUEST_TX_POOL_TXS` 2 MB each,
    **default `SIZE_MAX`**. A new command with no table entry is capped only by
    `m_max_packet_size`. Fragmented messages (no request/response flag) are
    reassembled in `m_fragment_buffer` and the inner header is re-checked
    against the same `min`. Two notes. The comparison is `m_current_head.m_cb > min(max_packet_size,
    max_bytes)` — **the whole Levin body**, so for a fluffy block the bundled
-   transaction blobs *do* count against the 4 MiB, despite the in-source
-   comment on that case reading "4 MB, but it does not includes transaction
-   data". And `m_max_packet_size` is raised to 100 MB on the initiating side
+   transaction blobs *do* count against the cap; the in-source comment on that
+   case says fluffy blocks can be full. And `m_max_packet_size` is raised to 100 MB on the initiating side
    the moment the handshake is *sent*, before any response arrives.
 4. **Macro dispatch.** `CHAIN_LEVIN_NOTIFY_MAP2` routes into `node_server`'s
    `BEGIN_INVOKE_MAP2`, which forwards unmatched commands through
