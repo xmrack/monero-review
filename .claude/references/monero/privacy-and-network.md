@@ -271,7 +271,13 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   their own onion address coming last in timed-sync responses with a live
   `last_seen`. On master `handle_timed_sync` inserts `m_our_address` at a
   random position with `last_seen` 0, once per connection
-  (`sent_addresses`).
+  (`sent_addresses`). The self-entry also carries `pruning_seed` 0 whatever
+  the node's pruning (`handle_timed_sync` in `src/p2p/net_node.inl` builds
+  `peerlist_entry{..., zone.m_config.m_peer_id, 0}`), while white-list
+  entries carry each peer's reported seed
+  (`try_to_connect_and_handshake_with_new_peer` sets
+  `pe_local.pruning_seed = con->m_pruning_seed`), so a pruned hidden
+  service's self-entry differs from what its own handshake reports.
 - **Message timing as a covert channel.** ProxyMark watermarked circuits by
   varying how often it sent timed-sync and other requests. The handlers do not
   limit that rate. The authors propose fixed rates and no timed sync before
