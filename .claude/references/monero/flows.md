@@ -123,9 +123,13 @@ attacker-exposed sequence in the daemon.
     (60); difficulty non-zero; `check_hash(proof_of_work, difficulty)`;
     `m_checkpoints.check_block`; `prevalidate_miner_transaction`;
     `ver_non_input_consensus` over the supplement; per tx, `tx_exists`, then
-    `m_tx_pool.take_tx` or the supplement, then `check_tx_inputs`;
-    `validate_miner_transaction`. Only a `check_tx_inputs` failure calls
-    `add_block_as_invalid`; other failures leave the id uncached.
+    `m_tx_pool.take_tx` or the supplement, then — when the tx's
+    `nic_verified_hf_version` differs from the block's `hf_version` — a
+    per-tx re-run of `ver_non_input_consensus`, then `check_tx_inputs`;
+    `validate_miner_transaction`. A failure of either the per-tx
+    `ver_non_input_consensus` re-check or `check_tx_inputs` sets
+    `valid = false` and calls `add_block_as_invalid`; other failures leave
+    the id uncached (`grep -n 'add_block_as_invalid(bl, id)' -B 30 src/cryptonote_core/blockchain.cpp`).
 12. **`BlockchainLMDB::add_block`** — `src/blockchain_db/lmdb/db_lmdb.cpp`,
     inside the still-open batch. Throws `BLOCK_EXISTS`, `BLOCK_PARENT_DNE`,
     `KEY_IMAGE_EXISTS` on conflict. It calls `BlockchainDB::add_block`
@@ -587,8 +591,13 @@ reaches disk only through `store_config`, and `Blockchain::deinit` joins
    by the peer-supplied span**, parses in parallel, precomputes RandomX hashes
    outside the hash-check zone. Then per block:
    `make_full_pool_supplement_from_block_entry` → `core::handle_incoming_block`.
-   The whole span commits in one `batch_stop`; a block failing verification
-   drops the peer but does not abort blocks already added in that batch.
+   The whole span commits in one `batch_stop`; an ordinary verification
+   failure drops the peer but still commits the blocks already added in that
+   batch. But if the DB write in `handle_block_to_main_chain` throws
+   (`KEY_IMAGE_EXISTS` or any `std::exception`), its catch blocks set
+   `m_batch_success = false`, and `Blockchain::cleanup_handle_incoming_blocks`
+   then calls `batch_abort`, rolling back **every** block of the span
+   (`grep -n "m_batch_success" src/cryptonote_core/blockchain.cpp`).
 9. **`Blockchain::handle_alternative_block`** — full PoW is verified for every
    alt block, which is what makes a deep reorg expensive. The main-chain
    `fast_check` path does not apply here. A checkpoint height in the alt
