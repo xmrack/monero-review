@@ -493,8 +493,12 @@ the key-image and fee indices; no consensus re-validation. Each pool tx's
 `txpool_tx_meta_t` records the fork version it passed non-input checks at,
 `nic_verified_hf_version`; one not verified at the current version is
 re-checked by `update_nic_tx_verification` from `tx_memory_pool::on_idle`,
-left out of `get_complement`, and re-checked by
-`Blockchain::handle_block_to_main_chain` when a block includes it) →
+left out of `get_complement` and of `tx_memory_pool::get_relayable_transactions`
+(so it is not periodically relayed), refused by `core_rpc_server::on_relay_tx`,
+re-verified inline by `tx_memory_pool::is_transaction_ready_to_go` for block
+templates, and re-checked by `Blockchain::handle_block_to_main_chain` when a
+block includes it; `git grep -n nic_verified_hf_version -- src/cryptonote_core/tx_pool.cpp src/rpc/core_rpc_server.cpp`
+lists the gates) →
 `core::update_checkpoints` → `miner::init` (parses flags; **does not start
 mining** — `--start-mining` takes effect in `miner::on_synchronized`) →
 `drop_alt_blocks()` unless `--keep-alt-blocks`.

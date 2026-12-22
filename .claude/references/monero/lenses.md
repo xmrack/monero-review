@@ -379,6 +379,16 @@ For each defect and each guard the diff adds, check the siblings:
   the JSON RPC (`on_send_raw_tx`) and ZMQ (`DaemonHandler` `SendRawTx`), all
   reaching `core::handle_incoming_tx` with different `relay_method` values,
   plus transactions arriving inside a block (`kept_by_block`).
+- **Pool transactions leaving the node:** the hash announce
+  (`tx_memory_pool::get_complement`), periodic relay
+  (`tx_memory_pool::get_relayable_transactions`), the `NOTIFY_REQUEST_TX_POOL_TXS`
+  reply (`t_cryptonote_protocol_handler::handle_request_tx_pool_txs` in
+  `src/cryptonote_protocol/cryptonote_protocol_handler.inl`) and the RPC
+  `core_rpc_server::on_relay_tx`. A relay-category or `nic_verified_hf_version`
+  gate on one must be checked on the others; `rtool callers get_pool_transaction`
+  and `git grep -n get_txpool_tx_blob -- src/cryptonote_core/tx_pool.cpp` find
+  them. `handle_request_fluffy_missing_tx` serves chain transactions, not pool
+  ones.
 - **Blocks:** `handle_notify_new_block`, `handle_notify_new_fluffy_block`,
   the RPC `on_submitblock` and ZMQ `SubmitBlock`, and `blockchain_import`.
 - **Daemon RPC:** the JSON handlers, their binary twins (`on_get_outs` and
