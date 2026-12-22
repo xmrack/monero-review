@@ -105,6 +105,12 @@ store, relay or ban, and whether the per-command caps
 `cryptonote_connection_context::get_max_bytes`) still cover the changed
 message. A new field in a NOTIFY or REQUEST struct is a new attacker input.
 
+Peers that negotiate `P2P_SUPPORT_FLAG_TX_RELAY_V2` take a second tx path:
+they announce hashes with `NOTIFY_TX_POOL_HASH` and the node fetches bodies
+with `NOTIFY_REQUEST_TX_POOL_TXS`, tracked by `request_manager`
+(`src/cryptonote_protocol/request_manager.cpp`, `txrequestqueue.h`). That
+state is shared across connections; see txpool-relay.
+
 ## rpc-surface
 
 Look at `core_rpc_server.cpp` and the `MAP_URI_AUTO_*` / `MAP_JON_RPC_*`
@@ -274,6 +280,17 @@ Ask whether the pool can hold two transactions spending one key image, keep a
 transaction the chain has made invalid, or be pushed to evict honest ones.
 Ask whether a stem transaction can reach a peer that is not the stem, or be
 fluffed or answered early in a way that marks its origin.
+
+Under tx relay v2 (`NOTIFY_TX_POOL_HASH` announcements, bodies fetched with
+`NOTIFY_REQUEST_TX_POOL_TXS`), `request_manager`
+(`src/cryptonote_protocol/request_manager.cpp`, `txrequestqueue.h`) holds
+the outstanding requests for every peer. `request_manager::remove_request`
+erases every peer's request for a txid; `remove_stale_requests` scores
+missed rounds and `check_tx_request_queue` drops the peers it returns. So a
+handler that calls `remove_request` on one connection's input changes every
+other connection's request state: ask whether one peer can cancel, or get
+others blamed for, requests it does not own. To list the call sites:
+`git grep -n "remove_request\|remove_stale_requests\|start_processing_txs" -- src/cryptonote_protocol`.
 
 ## pow-difficulty
 
