@@ -705,11 +705,11 @@ EARLIER_REVIEWS=$(GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" \
 
 # One model on both tiers -- deep buys more agents, not a better reader. EFFORT
 # was empty for deep while the unnamed default was Opus 5's `high`, which kept
-# it reproducing its one real measurement (3h13m, $99.79). Opus 5.5 defaults to
-# `medium`, so that empty value would now put deep below standard; `high` is
+# it reproducing its one real measurement (3h13m, $99.79). Opus 5.5 and 5.6 default
+# to `medium`, so that empty value would now put deep below standard; `high` is
 # the level the measurement is believed to have run at. Mirrors the workflow's
 # router -- change both together.
-TIER_MODEL=claude-opus-5-5
+TIER_MODEL=claude-opus-5-6
 # Turns as in the workflow's router. The deep tier also waits out a usage
 # limit rather than dying on it, as CI does; the wait counts against nothing
 # here, since a local run has no job timeout.
@@ -732,7 +732,7 @@ EFFORT_ARG=()
 # macOS still ships 3.2, so a tier with no effort level would abort there.
 
 # Always the latest CLI, as in the workflow: a new model needs a new CLI, and
-# older ones refuse Opus 5.5 outright. Best-effort, because a package-managed
+# older ones refuse Opus 5.6 outright. Best-effort, because a package-managed
 # install may not let `claude update` touch it; the version is printed either
 # way so the run shows which CLI did it.
 claude update >/dev/null 2>&1 || echo "!! 'claude update' failed; reviewing with the installed CLI" >&2
