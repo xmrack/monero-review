@@ -269,9 +269,18 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   selected.
 - **Distinctive self-advertisement.** ProxyMark identified hidden services by
   their own onion address coming last in timed-sync responses with a live
-  `last_seen`. On master `handle_timed_sync` inserts `m_our_address` at a
-  random position with `last_seen` 0, once per connection
-  (`sent_addresses`).
+  `last_seen`. On master `handle_timed_sync` inserts `m_our_address` only
+  when it replies on an outbound connection in that address's zone
+  (`outgoing_to_same_zone`). It goes at a random position with `last_seen`
+  0, once per connection (`sent_addresses`). `docs/ANONYMITY_NETWORKS.md` documents
+  this sharing under "Inbound Connections".
+- **Sync data on a hidden service.** A hidden service sends its real
+  `CORE_SYNC_DATA` (height, top id, cumulative difficulty, pruning seed) to
+  every peer that dials it, from `handle_handshake` and from timed syncs. It
+  has to. `get_out_connections` skips an outbound peer more than 2 blocks
+  behind, so a hidden service that sent zeros would never carry a stem or
+  noise transaction. A node that runs one can be linked to its clearnet
+  connections through that data.
 - **Message timing as a covert channel.** ProxyMark watermarked circuits by
   varying how often it sent timed-sync and other requests. The handlers do not
   limit that rate. The authors propose fixed rates and no timed sync before
@@ -348,6 +357,12 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   (`net_node.h`) zeroes `m_config.m_support_flags` and `init_config`
   sets it for the public zone alone, so flag-gated features (fluffy blocks,
   tx relay v2) are never negotiated over Tor or I2P.
+- **No sync data outbound over Tor or I2P.** On an outbound Tor or I2P
+  connection the node sends an all-zero `CORE_SYNC_DATA`, synced or not.
+  `do_handshake_with_peer`, `do_peer_timed_sync` and `handle_timed_sync` skip
+  `get_payload_sync_data` when `is_anonymous_outbound` (`net_node.inl`) is
+  true. Only `handle_handshake`, which always answers an inbound peer, fills
+  it unconditionally.
 
 ### What a PR could break
 
@@ -365,6 +380,9 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
 - New commands on anonymity zones, block sync over Tor or I2P, or anything
   that makes a hidden service and a client behave differently on the wire.
 - Trusting unverified heights from hidden-network peers more.
+- A path that fills `payload_data` on an outbound Tor or I2P connection
+  without the `is_anonymous_outbound` check. That data links the connection
+  to the node's clearnet identity.
 - Reintroducing disconnects for conditions a third party can trigger in
   relayed content: the connection-reset primitive again.
 

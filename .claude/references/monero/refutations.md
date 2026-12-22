@@ -519,6 +519,20 @@ non-regular target, so a later `permissions` failure does not leave the key
 world-readable. Two limits: the Windows branch ignores the mode, and a failure
 after both `.key` and `.crt` exist leaves a pair the next start loads.
 
+## A hidden service shows its own zone who it is
+
+With `--anonymous-inbound` set, two disclosures to peers in that zone are by
+design. `handle_timed_sync` (`src/p2p/net_node.inl`) adds the node's
+hidden-service address to its reply on an outbound connection in that zone
+(`outgoing_to_same_zone`), as `docs/ANONYMITY_NETWORKS.md` documents. And
+`handle_handshake` sends real `CORE_SYNC_DATA` to every peer that dials the
+hidden service: `get_out_connections` (`levin_notify.cpp`) would never pick a
+peer that reported a stale height. That data can link the hidden service to
+the same node on clearnet. The docs do not say so, but the height filter
+forces it, so a candidate that only restates the link is not new. A candidate
+is new if it sends the address to another zone, or puts real sync data back on
+an outbound Tor or I2P connection (`is_anonymous_outbound`).
+
 ---
 
 None of this means "do not report". It means the report must name the guard you
