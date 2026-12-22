@@ -95,8 +95,17 @@ a transaction or block the bytes are the hash and the hash is consensus.
 
 Look at `cryptonote_protocol_handler.inl` (`handle_notify_new_transactions`,
 `handle_notify_new_fluffy_block`, `handle_request_get_objects`,
-`handle_response_chain_entry`), `src/p2p/net_node.inl`, and levin framing in
-`contrib/epee/include/net/levin_*`.
+`handle_response_chain_entry`, `handle_notify_tx_pool_hash`,
+`handle_request_tx_pool_txs`), the tx request manager
+(`src/cryptonote_protocol/request_manager.cpp`), `src/p2p/net_node.inl`, and
+levin framing in `contrib/epee/include/net/levin_*`.
+
+Peers drive the request manager's enqueue, in-flight, cancel, timeout and
+remove paths, and those paths choose which peer a transaction is fetched
+from and which peers get dropped: `handle_notify_tx_pool_hash` calls
+`request_manager::enqueue_requests` and `remove_request`, and
+`check_tx_request_queue` passes what `request_manager::remove_stale_requests`
+returns to `drop_connection`.
 
 Any peer is unauthenticated. Ask what one peer can make this node allocate,
 store, relay or ban, and whether the per-command caps
