@@ -286,10 +286,19 @@ variable name is fixed, so two in one scope is a redefinition error.
   serialising socket reads and writes, and `connection_basic::strand_`
   serialising protocol-handler work. `handle_read` posts `handle_recv` to the
   second specifically so queued writes cannot deadlock against it, and the
-  next read is started only after `handle_recv` returns. Per connection at
-  most one handler runs at a time; across connections they run in parallel on
-  the shared worker threads, and a handler on one connection can act on others
-  (relay, `drop_connection`, `for_each_connection`).
+  next read is started only after `handle_recv` returns. The two strands do
+  not exclude each other: on one connection, a `connection_basic::strand_`
+  handler (`handle_recv`, `handle_qued_callback`) can run while an `m_strand`
+  handler (`on_read`, `on_write`, a timer's `on_wait`) runs. A composed
+  `async_write` cannot be cancelled, so teardown that closes the socket must
+  run on `m_strand`. `terminate_async` posts `terminate` there. Once the
+  connection stops running, `start_internal` and `request_callback` also post
+  their releases of `wait_init` and `wait_callback` there. A new path that
+  reaches `state_status_check`, `terminate` or `on_terminating` from
+  `connection_basic::strand_` can close the socket under an intermediate write
+  handler. Across connections handlers run in parallel on the shared worker
+  threads, and a handler on one connection can act on others (relay,
+  `drop_connection`, `for_each_connection`).
   `connection<T>::request_callback` (`abstract_tcp_server2.inl`) posts queued
   callbacks to `connection_basic::strand_` too, holding `self`. The only
   caller of `on_connection_close` is `async_protocol_handler_config::del_connection`,
