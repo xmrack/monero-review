@@ -526,8 +526,18 @@ reuses a tag or omits one.
 v1 challenge `Hs(msg || D || X || Y)` binds neither `R`, `A` nor `B`; v2 adds
 `HASH_KEY_TXPROOF_V2`, `R`, `A`, `B`. The wallet still accepts v1 proofs.
 `check_tx_proof` checks only that its points decode, with no identity or
-subgroup check; wallet callers pass torsion-cleared keys
-(`crypto::pubkey_clear_torsion`).
+subgroup check, and wallet callers clear torsion only in part.
+`wallet2::check_tx_proof` (`src/wallet/wallet2.cpp`) clears it only on the
+InProof branch: `const crypto::public_key tx_pub_key = is_out ? pub_key_field.pub_key : crypto::pubkey_clear_torsion(pub_key_field.pub_key);`
+and `if (!is_out) for (crypto::public_key &key : additional_tx_pub_keys) key = crypto::pubkey_clear_torsion(key);`
+(find them with `rg -n 'is_out \? pub_key_field.pub_key|if \(!is_out\)' src/wallet/wallet2.cpp`).
+The OutProof branch passes the raw tx public key and raw additional tx
+public keys to `crypto::check_tx_proof`, and no branch clears or checks the
+address view and spend keys the verifier supplies.
+`wallet2::check_reserve_proof` clears the tx key but not the address view
+key. `crypto::pubkey_clear_torsion` (`src/crypto/crypto.cpp`) returns the
+identity for a key that fails to decode or clears to identity, so InProof
+checks can receive `I`.
 
 **A PR is risky here if it** extends v1 acceptance, adds a DLEQ-style proof
 without statement and context in the challenge, or uses `check_tx_proof` on a
