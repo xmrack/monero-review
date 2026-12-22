@@ -83,10 +83,10 @@ reachable. The p2p-layer commands are real request–response invokes.
 
 Framing and dispatch: `contrib/epee/include/net/levin_protocol_handler_async.h`.
 Size caps: `LEVIN_INITIAL_MAX_PACKET_SIZE` before handshake,
-`LEVIN_DEFAULT_MAX_PACKET_SIZE` after (`levin_base.h`), and per command
-`cryptonote_connection_context::get_max_bytes`
-(`src/cryptonote_basic/connection_context.cpp`; an unknown command gets no
-per-command cap). The payload is parsed **before** the handler checks the
+`LEVIN_DEFAULT_MAX_PACKET_SIZE` after (`levin_base.h`), and per command the
+table in `get_command_max_bytes` (`src/cryptonote_basic/connection_context.h`;
+`cryptonote_connection_context::get_max_bytes` in the same header forwards to
+it, and an unknown command gets no per-command cap). The payload is parsed **before** the handler checks the
 connection state. Any command that fits the pre-handshake cap is fully
 deserialized before handshake, and only then ignored. Payload parse limits:
 `default_levin_limits` (`contrib/epee/include/storages/levin_abstract_invoke2.h`).

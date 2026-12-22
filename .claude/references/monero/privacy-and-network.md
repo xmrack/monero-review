@@ -314,10 +314,21 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   Poisson delays (`fluff_average_in`, half that outbound). `fluff_flush` sorts
   and de-duplicates each batch ("don't leak receive order").
   `--pad-transactions` pads `make_tx_message` to 1,024-byte granularity.
-- **Inbound handling.** Public-zone arrivals are treated as stem. Tor and I2P
-  arrivals are `forward`, delayed by `CRYPTONOTE_FORWARD_DELAY_AVERAGE`,
-  unless the sender set `dandelionpp_fluff`. A duplicate transaction in one
-  notification drops the peer.
+- **Hash announcements (tx relay v2).** On a public-zone connection whose peer
+  advertised `P2P_SUPPORT_FLAG_TX_RELAY_V2` (`context_t::tx_relay_v2`, see
+  `notify::on_handshake_complete`), `fluff_notify` queues hashes in
+  `fluff_txs_v2` and `fluff_flush` sends `NOTIFY_TX_POOL_HASH`
+  (`make_payload_send_txs_relay_v2`) instead of transaction blobs. The peer
+  then fetches the transactions with `NOTIFY_REQUEST_TX_POOL_TXS`. Legacy
+  peers and Tor/I2P peers still receive `NOTIFY_NEW_TRANSACTIONS`. Stem sends
+  (`dandelionpp_notify`) always carry full transactions.
+- **Inbound handling.** Public-zone arrivals are treated as stem, or as fluff
+  if the sender set `dandelionpp_fluff`. Tor and I2P arrivals are always
+  `forward`, delayed by `CRYPTONOTE_FORWARD_DELAY_AVERAGE`: off the public
+  zone the sender's flag is ignored (the `tx_relay` initialiser in
+  `handle_notify_new_transactions`). The same handler ignores transactions
+  that arrive on an outbound Tor or I2P connection (the `!context.m_is_income`
+  early return). A duplicate transaction in one notification drops the peer.
 - **Zone routing.** `node_server::send_txs` sends anything received from a
   peer over the public zone. Local transactions go to an anonymity zone when
   `--tx-proxy` (or `--i2p-sam` for I2P) is set. A `--tx-proxy` hostname is
@@ -327,8 +338,13 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   packets every `CRYPTONOTE_NOISE_MIN_DELAY` plus up to
   `CRYPTONOTE_NOISE_DELAY_RANGE` seconds on `CRYPTONOTE_NOISE_CHANNELS`
   outbound links; real transactions are fragmented into those slots. Stem is
-  downgraded to `local` there; a `fluff_flush` comment says I2P and Tor stand
-  in for Dandelion++'s Sybil protection.
+  downgraded to `local` there; a comment in `notify::send_txs`, in the
+  paragraph on noise taking precedence, says I2P and Tor stand in for
+  Dandelion++'s Sybil protection
+  (`git grep -n sybil -- src/cryptonote_protocol/levin_notify.cpp`). The zone
+  comment in `fluff_flush::operator()`, above `const bool fluff`, is about
+  clearing the fluff flag over Tor/I2P so that older receivers also delay
+  forwarding.
 - **Visibility gates.** `matches_category(..., relay_category::legacy)` keeps
   stem transactions out of ZMQ. `core::on_transactions_relayed` tests the
   relay method it is given. `core::add_new_tx` tests the stored entry
