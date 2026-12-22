@@ -351,6 +351,17 @@ because its whole purpose is to convince a stranger. `monero-blockchain-import`
 parses `.raw` bootstrap files; its `--dangerous-unverified-import` skips
 verification.
 
+The shared ring database is also on-disk state that other programs write.
+It defaults to `~/.shared-ringdb` (`get_default_ringdb_path` in
+`src/wallet/wallet2.cpp`), is shared by every `wallet2` build and, by
+design, by Monero forks (see the commit message from
+`git log --grep='add shared ring database' -- src/wallet/ringdb.cpp`), and
+is opened with mode 0664 (`mdb_env_open` in the `tools::ringdb::ringdb`
+constructor, `src/wallet/ringdb.cpp`). Its records are ChaCha20 under the
+key from `generate_chacha_key_from_secret_keys` (`wallet2::get_ringdb_key`),
+with no MAC. `tools::ringdb::get_rings` decrypts them and `wallet2::get_outs`
+reuses the rings as decoys.
+
 ## 9. Consensus validation
 
 `src/cryptonote_core/blockchain.cpp`, `tx_pool.cpp`,

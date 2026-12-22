@@ -275,9 +275,16 @@ it returns true with one entry per key image (empty = not found) and throws on
 LMDB or decode errors. Callers treat empty as absent — `ringdb::get_ring` via
 `all_outs.front().empty()`, `wallet2::get_outs` via `!all_outs[i].empty()`
 when filling `existing_rings` — and `wallet2::get_rings` turns any exception
-into `false`. `wallet2::commit_tx` records the rings (`add_rings`) **before**
-relaying when `sanity_check_pending_tx` passes, so a ring sent to a daemon is reused on rebuild even if the relay
-failed.
+into `false`. `wallet2::commit_tx` is **not** the first writer:
+`wallet2::get_outs` writes every ring it builds through `set_rings` at its
+end (the "save those outs in the ringdb for reuse" block), before the user
+confirms or anything relays, so a ring is reused on rebuild whether or not
+it was ever sent. `wallet2::process_outgoing` also calls `add_rings(tx)` for
+outgoing transactions seen in the pool or a block. A reused ring that lacks
+the real output makes `get_outs` throw: it seeds the real output only under
+`if (num_found == 0)`, then fails the real-output check ("Daemon response
+did not include the requested real output"). Evidence:
+`src/wallet/wallet2.cpp`, `wallet2::get_outs` and `wallet2::process_outgoing`.
 
 **`pending_tx_validation.{h,cpp}`** (`namespace tools::wallet`) is the
 consistency check for transactions the wallet did not just build itself:
