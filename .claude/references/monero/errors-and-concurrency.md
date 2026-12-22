@@ -357,6 +357,20 @@ read transaction stays open across it) that calls a `Blockchain` method taking
 the lock. Nested reads on one thread are safe: `mdb_txn_safe` skips the gate
 when `num_active_txns_per_thread != 0`.
 
+The same cycle exists for `m_transactions_lock` and `HardFork::lock`. Every
+`LockedTXN` calls `m_db.batch_start()` with no size (`LockedTXN::LockedTXN`,
+`src/blockchain_db/locked_txn.h`), and `BlockchainLMDB::batch_start` calls
+`check_and_resize_for_batch`, which with `(0, 0)` still resizes on the
+percent threshold (`need_resize`, compiled in by `ENABLE_AUTO_RESIZE` in
+`db_lmdb.h`). Txpool writers open a `LockedTXN` holding
+`m_transactions_lock` and the blockchain lock
+(`git grep -n 'LockedTXN lock' src/cryptonote_core/tx_pool.cpp`). `HardFork::get` and
+`HardFork::get_next_version` take `CRITICAL_REGION_LOCAL(lock)` and then
+open read transactions (`db.height()`, `src/cryptonote_basic/hardfork.cpp`),
+which wait at the closed creation gate while the resizer waits for the
+reader. So a counted read transaction must not wait for
+`m_transactions_lock` or `HardFork::lock` either.
+
 **`block_rtxn_start()` silently returns the write transaction** when called on
 the writer thread with a write transaction open (batch or `block_wtxn`), so
 reads on that thread see uncommitted data.
