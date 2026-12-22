@@ -567,13 +567,21 @@ the comment says so.
   `local` with an `MWARNING`.
 - **Dandelion++ state is strand-confined, not mutex-protected.** Every mutator
   asserts `running_in_this_thread()`.
-- `block_queue` stores spans in a `std::set` ordered by start height;
-  `has_next_span` looks only at `begin()`. `get_next_span` does search: it
-  iterates the set and returns the first span with blocks when `filled` is
-  true, its default (loop with `if (!filled || !i->blocks.empty())` in
-  `block_queue::get_next_span`, `src/cryptonote_protocol/block_queue.cpp`).
-  `span::operator<` (`block_queue.h`) compares `start_block_height` alone, so
-  `insert` refuses a second span with the same start height.
+- `block_queue` stores spans in a **multiset** ordered by start height
+  (`typedef std::multiset<span, std::less<>> block_map` in
+  `src/cryptonote_protocol/block_queue.h`), so several spans can share a
+  start height. `add_blocks` (filled spans) and `claim_span` insert
+  duplicates; only `block_queue::reserve_span` refuses a duplicate start,
+  through an explicit `blocks.find(span_start_height)` check, and
+  `block_queue::remove_span(uint64_t)` removes every span at that height
+  via `equal_range` (all in `block_queue.cpp`). `get_next_span` has no
+  `filled` parameter: it takes `waiting_parents`, `front_height` and a
+  `have_parent` callback, returns the lowest filled span unless that span's
+  parent is in `waiting_parents`, and otherwise returns a higher filled
+  span whose parent the chain already has (`block_queue::get_next_span`).
+  `has_next_span` has no production caller
+  (`git grep -n has_next_span -- src` shows only its declaration and
+  definition).
 - One `node_server` shares **one** protocol handler across all zones, but each
   zone has its own `levin::notify`.
 
