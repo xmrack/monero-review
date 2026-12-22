@@ -60,7 +60,7 @@ WORKFLOW=${WORKFLOW:-review.yml}
 # workflow's default does. MODEL must be one of the workflow's `model` options.
 # Cost is in each issue's telemetry footer; `gh variable set REVIEW_PAUSED
 # --body 1` stops sweeps without editing anything.
-MODEL=${MODEL:-claude-opus-5-5}
+MODEL=${MODEL:-claude-opus-5-6}
 TOKEN_FILE=${TOKEN_FILE:-$HOME/.config/monero-review.token}
 
 # cron gives you a near-empty PATH.

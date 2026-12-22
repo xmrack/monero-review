@@ -15,6 +15,7 @@ on:
         type: choice
         options:
           - auto
+          - claude-opus-5-6
           - claude-opus-5-5
           - claude-fable-5-1
       # Anything but `deep` is the standard review; a `schedule` tick sends no
@@ -61,7 +62,7 @@ env:
   MERGED_DAYS: 7
   # Both tiers run this model; they differ in fleet width. Read the cost of a new
   # model from the issue footers.
-  DEFAULT_MODEL: claude-opus-5-5
+  DEFAULT_MODEL: claude-opus-5-6
   # For pull requests by MONERO_DEVELOPERS: the threat model, and where a
   # verdict is decided: the fleet's Verify, Re-look and Recheck-on-master agents
   # and the disclosure gate's first attempt. Not when the dispatch pins a model. Empty, or the same
@@ -69,7 +70,7 @@ env:
   STRATEGIC_MODEL: claude-mythos-5-2
   # Pinned, so a release reaches the queue only through a pull request. On a
   # bump, check the Lead still wakes on the fleet's task notification.
-  CLAUDE_CODE_VERSION: 2.1.337
+  CLAUDE_CODE_VERSION: 2.1.355
   # 0: every open pull request is eligible, most recent activity first.
   MAX_AGE_DAYS: 0
   # One pull request per run, so a run fits inside one dispatch interval.
@@ -1488,7 +1489,7 @@ jobs:
             waits="0 60 240"
             # Effort max: one call per review, and a wrong "public" publishes a live
             # CRITICAL or HIGH. Each attempt still gets what is left of the deadline.
-            model=${MODEL:-claude-opus-5-5}
+            model=${MODEL:-claude-opus-5-6}
             if [ -n "${STRATEGIC:-}" ]; then waits="0 $waits"; model=$STRATEGIC; fi
             for wait in $waits; do
               left=$((deadline - SECONDS - wait))
@@ -1514,7 +1515,7 @@ jobs:
               [ "$model" = "${STRATEGIC:-}" ] ||
                 ! python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(d.get("is_error") or d.get("subtype") != "success")' \
                 "$RUNNER_TEMP/private-state/gate.json" 2>/dev/null || break
-              model=${MODEL:-claude-opus-5-5}
+              model=${MODEL:-claude-opus-5-6}
             done
           fi
           # The gate's git tools can write files (`git log --output=`): put the
@@ -2865,7 +2866,7 @@ jobs:
           echo "execution_file=$out" >> "$GITHUB_OUTPUT"
           "$CLAUDE_CLI" -p "$PROMPT" \
             --permission-mode default --setting-sources project \
-            --model claude-opus-5-5 \
+            --model claude-opus-5-6 \
             --max-turns 40 \
             --allowedTools "Read,Grep,Glob,Edit(./refs-work/**),Write(./refs-work/**),Edit(./SUMMARY.md),Write(./SUMMARY.md),Edit(./SKIPPED.md),Write(./SKIPPED.md)" \
             --disallowedTools "$WRITER_DISALLOWED" \
