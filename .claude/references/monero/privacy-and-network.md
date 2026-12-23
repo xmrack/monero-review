@@ -410,11 +410,24 @@ for public and private zones.
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
+  It also filters by pruning stripe, for white and gray lists in every zone:
+  while a stripe is needed (`next_needed_pruning_stripe`), it skips entries
+  whose nonzero seed names another stripe, and seed 0 always passes.
+  `get_next_needed_pruning_stripe`
+  (`src/cryptonote_protocol/cryptonote_protocol_handler.inl`) treats a target
+  height of 0 as unlimited, so a stripe is also needed after a start until a
+  target is set.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
   syncing, it drops one synced non-anchor outbound peer, in every zone.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
-  minute. An inbound peer that advertises `my_port` and answers a ping-back
+  minute. That proves the address answers a handshake, not the entry's other
+  fields: housekeeping copies `id`, `pruning_seed`, `rpc_port` and
+  `rpc_credits_per_hash` from the gossiped gray entry into the white list. Its
+  handshake (`check_connection_and_handshake_with_peer`) runs with
+  `just_take_peerlist` set, so the peer's own values are not read (that branch
+  of `do_handshake_with_peer`, `src/p2p/net_node.inl`). An inbound peer that
+  advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
 - **Sharing.** `get_peerlist_head` with `anonymize` shuffles the whole white
   list, keeps `P2P_DEFAULT_PEERS_IN_HANDSHAKE`, and zeroes `last_seen`;

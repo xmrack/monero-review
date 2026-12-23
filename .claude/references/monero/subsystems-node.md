@@ -603,10 +603,14 @@ with `is_income = true`, the bytes read past the SAM reply passed as
 inbound key is persisted as `i2p_private_key` in the data directory.
 
 **Peer lists.** White (verified), gray (heard about), anchor (eclipse
-resistance). An address enters the white list only after a successful outbound
-handshake or a successful **back-ping** proving the advertised port accepts
-connections and returns the same peer id. `last_seen` from a remote peer is
-never trusted — `sanitize_peerlist` zeroes it.
+resistance). An address learned from the network enters the white list only
+after a successful outbound handshake or a successful **back-ping** proving
+the advertised port accepts connections and returns the same peer id. The
+exception is `--add-peer`: `node_server::init` (`src/p2p/net_node.inl`) passes
+each entry of `m_command_line_peers` to `append_with_peer_white` at startup,
+before any contact, with a random peer id and pruning seed 0
+(`git grep -n m_command_line_peers -- src/p2p`). `last_seen` from a remote
+peer is never trusted — `sanitize_peerlist` zeroes it.
 
 **Lock order inside the node:** `m_host_fails_score_lock` →
 `m_blocked_hosts_lock` → `m_peerlist_lock`. No comment states it; it is the
