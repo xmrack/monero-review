@@ -296,7 +296,15 @@ in `wallet2::sign_tx` the later `m_transfers` checks run after
 multisig wallet (`m_multisig`). Its
 header states what it cannot check: URL destinations,
 `tx_construction_data::extra` versus the final `tx_extra`, and `mixRing`
-on deserialized txs. In `commit_tx` the check runs only to decide whether
+on deserialized txs. The destination gap is wider than URLs:
+`sanity_check_pending_tx` skips the address comparison for any
+`tx_destination_entry::original` that does not parse, including a valid
+address with an extra byte (its `if (parsed_info)` branch in
+`src/wallet/pending_tx_validation.cpp` has no `else`). Signing prompts derive
+the address from `addr`, but history displays print `original` through
+`tx_destination_entry::address` (`src/cryptonote_core/cryptonote_tx_utils.h`;
+`git grep -n '\.address(m_wallet' -- src` lists the history callers).
+In `commit_tx` the check runs only to decide whether
 to record rings; a failure is logged at `MINFO` and **the transaction is
 still relayed**.
 
@@ -422,7 +430,7 @@ changes the trust posture of every GUI user.
 **Traps.** `Wallet2CallbackImpl` — the whole GUI notification bridge — is
 *defined* in `wallet.cpp` and only forward-declared in `wallet.h`. There are
 two unrelated `Wallet::init` functions (a static logging bootstrap and an
-instance daemon binding). `tr(x)` is defined as `(x)` here — unlike
+instance daemon binding). `tr(x)` is defined as `(x)` here — as in
 simplewallet, nothing is translated. `m_password` is a plain `std::string`
 member, exposed verbatim by `getPassword()`, never wiped. `loadUnsignedTx`
 returns a heap pointer the API gives no disposal method for. `use_ssl` is
@@ -441,8 +449,12 @@ needs it.
 confirmation prompts. The prompts are the point — this is the only consumer
 where "the user would notice" is a real control, and it is only a control if
 the prompt is actually shown. A flow that batches or automates past a prompt
-turns that defence into nothing. `tr()` here **is** a real translation hook,
-unlike in `wallet_api`.
+turns that defence into nothing. `tr()` here is a **no-op**, as in
+`wallet_api`: `simple_wallet::tr` (`src/simplewallet/simplewallet.h`) calls
+`i18n_translate` (`src/common/i18n.h`), which returns its argument unchanged.
+There is no `translations` directory
+(`git ls-files | grep -i -E 'i18n|translat'` lists only `src/common/i18n.h`),
+so rewording a `tr()` string cannot lose a translation.
 
 `LOCK_IDLE_SCOPE()` (defined at the top of `simplewallet.cpp`) is what
 serialises the idle refresh thread against user commands — `wallet2` does
@@ -497,6 +509,16 @@ correct, but **what the host can convince it to do**: which values the device
 derives or verifies itself, and which it accepts from the host. Key
 derivation, output-index handling and change detection are where a host-supplied
 value does damage.
+
+**The Ledger host code logs raw device traffic at debug level.** In
+`src/device/device_ledger.cpp`, `apdu_verbose` defaults to true, so
+`device_ledger::logCMD` and `device_ledger::logRESP` print every command and
+reply under the `device.ledger` category. `logRESP` redacts by a list of
+instructions: `INS_GET_KEY` replies other than the public-key form, and
+`INS_GET_CHACHA8_PREKEY`. A new device command that returns a plaintext secret
+must be added to that list, or the secret reaches the log file at log level 2
+and above (`get_default_categories` in `contrib/epee/src/mlog.cpp` maps levels
+to categories).
 
 **A concurrency note that spans this and `wallet2`:** `process_parsed_blocks`
 calls `hwdev.generate_key_derivation` from several threadpool threads
