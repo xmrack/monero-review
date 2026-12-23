@@ -113,8 +113,14 @@ echo "==> fetching PR $PR (base: $BASE)"
 # over from anything else) leaves that branch checked out.
 git -C "$CACHE" checkout --quiet --detach
 git -C "$CACHE" fetch --filter=blob:none --quiet origin \
-  "+refs/heads/$BASE:refs/remotes/origin/base" \
-  "+refs/pull/$PR/head:refs/heads/pr-$PR"
+  "+refs/heads/$BASE:refs/remotes/origin/base"
+# By commit ID when GitHub has no refs/pull/N/head, as in the workflow.
+if ! git -C "$CACHE" fetch --filter=blob:none --quiet origin "+refs/pull/$PR/head:refs/heads/pr-$PR"; then
+  HEAD_OID=$(printf '%s' "$PR_META" | jq -r '.head.sha // empty' 2>/dev/null) || HEAD_OID=""
+  [ -n "$HEAD_OID" ] || { echo "!! cannot fetch PR $PR, and could not read its head commit" >&2; exit 1; }
+  echo "==> no refs/pull/$PR/head; fetching commit ${HEAD_OID:0:12} by ID"
+  git -C "$CACHE" fetch --filter=blob:none --quiet origin "+$HEAD_OID:refs/heads/pr-$PR"
+fi
 git -C "$CACHE" checkout --quiet --force "pr-$PR"
 # A merged pull request's findings are read again on master, which may have
 # fixed them since.
