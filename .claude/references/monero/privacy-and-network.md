@@ -314,9 +314,13 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   Poisson delays (`fluff_average_in`, half that outbound). `fluff_flush` sorts
   and de-duplicates each batch ("don't leak receive order").
   `--pad-transactions` pads `make_tx_message` to 1,024-byte granularity.
-- **Inbound handling.** Public-zone arrivals are treated as stem. Tor and I2P
-  arrivals are `forward`, delayed by `CRYPTONOTE_FORWARD_DELAY_AVERAGE`,
-  unless the sender set `dandelionpp_fluff`. A duplicate transaction in one
+- **Inbound handling.** Public-zone arrivals are `fluff` if the sender set
+  `dandelionpp_fluff`, else `stem`. Tor and I2P arrivals are always `forward`,
+  delayed by `CRYPTONOTE_FORWARD_DELAY_AVERAGE`, whatever that flag says: see
+  the `tx_relay` assignment in `handle_notify_new_transactions` and its
+  comment, "Ignore the sender's fluff flag on these connections". The same
+  function returns early, ignoring the transactions, when they arrive on an
+  outbound Tor or I2P connection. A duplicate transaction in one
   notification drops the peer.
 - **Zone routing.** `node_server::send_txs` sends anything received from a
   peer over the public zone. Local transactions go to an anonymity zone when
