@@ -224,7 +224,13 @@ ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
   the block's `tx_hashes`.** The txid recorded on a `transfer_details` comes
   from the block header; the contents come from a separate blob.
 - **`should_skip_block` gates scanning on the daemon-supplied block
-  timestamp.**
+  timestamp, but only for wallets without a Polyseed.** The test in
+  `wallet2::should_skip_block` (`src/wallet/wallet2.cpp`) is
+  `(m_polyseed || b.timestamp + 60*60*24 > m_account.get_createtime())`, so
+  `m_polyseed` short-circuits the comparison and only
+  `m_refresh_from_block_height` and `m_skip_to_height` decide whether a
+  Polyseed wallet skips a block
+  (`git grep -n m_polyseed -- src/wallet/wallet2.cpp`).
 - **`exit(1)` in `wallet2::process_new_transaction`** on the received-amount
   consistency check ("Consistency failure in amounts received") — a library
   function that terminates the host process.
