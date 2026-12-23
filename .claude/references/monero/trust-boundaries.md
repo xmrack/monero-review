@@ -138,6 +138,16 @@ surface on every HTTP RPC server. A
 `MAP_URI_AUTO_BIN2` body is parsed with `load_t_from_binary` and **no**
 `limits_t`; only `MAX_RPC_CONTENT_LENGTH` bounds it.
 
+**The HTTP daemon RPC bans hosts.** A failed chain lookup in `get_blocks.bin`
+or `get_hashes.bin` scores against the source address
+(`core_rpc_server::add_host_fail`). More than `RPC_IP_FAILS_BEFORE_BLOCK`
+failures (`git grep -n RPC_IP_FAILS_BEFORE_BLOCK`) block it for
+`P2P_IP_BLOCKTIME` through the P2P block list (`node_server::block_host` in
+`net_node.inl`). Every HTTP RPC server in the process uses that list as its
+connection filter (`core_rpc_server::init`, `is_remote_host_allowed`).
+Loopback is not exempt, so clients behind a local forwarder or hidden service
+share one ban. `--disable-rpc-ban` turns it off.
+
 A finding reachable only by an unrestricted client is usually not a finding,
 because that client is already trusted with far more. A finding on the
 restricted surface of a public node is the real thing.
@@ -231,8 +241,21 @@ A network attacker is usually equivalent. `--daemon-ssl` defaults to
 `autodetect`. That mode reconnects in plaintext when the TLS handshake fails
 (`blocked_mode_client::connect` in `net_helper.h`). Even when TLS succeeds in
 that mode, the verify callback in `contrib/epee/src/net_ssl.cpp` accepts an **unverified**
-certificate and only logs "SSL peer has not been verified". Only a
-fingerprint or a CA-verified mode authenticates the node.
+certificate and only logs "SSL peer has not been verified". A fingerprint or
+CA file authenticates the node only when SSL support is `enabled`. Under
+`autodetect` the callback (`ssl_options_t::configure`) also accepts a
+certificate that matches no pin, and the plaintext fallback still applies.
+Whether a pin ends up with `enabled` depends on how the daemon was set:
+
+- **Wallet command line:** support stays `enabled` when a pin is given and
+  `--daemon-ssl` is left at its default (`make_basic` in `wallet2.cpp`).
+- **Wallet RPC `set_daemon`:** `ssl_support` defaults to `autodetect`
+  (`COMMAND_RPC_SET_DAEMON` in `wallet_rpc_server_commands_defs.h`) and
+  overrides the pin (`wallet_rpc_server::on_set_daemon`). The caller must pass
+  `enabled` too.
+- **CLI `set_daemon`:** always passes `autodetect` and discards any pin given
+  at startup (`simple_wallet::set_daemon` in
+  `src/simplewallet/simplewallet.cpp`).
 
 `--trusted-daemon` (assumed by `make_basic` when the address is `localhost`,
 `*.localhost` or a loopback literal, via `tools::is_local_address`) enables
