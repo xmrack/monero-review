@@ -14,7 +14,17 @@ checked in.
 | **(oxide)** | `monero-oxide` `fcmp++` | `31c26d96e` (2026-08-18), the revision the branch pins in `src/fcmp_pp/fcmp_pp_rust/Cargo.toml` |
 
 (oxide) paths are relative to the monero-oxide root. Master pins monero-oxide
-`77788c36` (2026-09-22), not `31c26d96e`. Master has the leaf pipeline, the
+`77788c36` (2026-09-22), not `31c26d96e` (the `rev` in
+`src/fcmp_pp/fcmp_pp_rust/Cargo.toml`). Between the two, only
+`crypto/helioselene` changes: `77788c36` adds `zeroize` calls in
+`HelioseleneField::wide_reduce`, `Field::random` and `verified::invert` (on
+`a`, `b` and `u`), and a README "Lifetime of Secrets" policy that the crate
+"will not consider the lack of inherent zeroization as a security issue".
+Field results are identical, so moving the pin between them changes the status
+of Least Authority Issue B (§2.6), not arithmetic. In a monero-oxide checkout:
+`git diff 31c26d96e 77788c36`.
+
+Master has the leaf pipeline, the
 DB tree code behind `ENABLE_FCMP_INTEGRATION` (default off), proof
 verification (`fcmp_pp::verify`, `rct::batchVerifyFcmpPpProofs`) with test
 callers only, and a `txout_to_carrot_v1` stub that consensus rejects;
@@ -259,6 +269,17 @@ not be proved; a 4-million-input search found no failing input. (oxide)
 `invert.rs` still uses the OR, which Veridise's hand-translated Lean proof of
 six field operations models. None covers point decoding, constant time or
 zeroization, and Aeneas trusts its own translation.
+
+When the OR and the carry chain differ: with `add_two_modulus` set, `step`
+(oxide, `crypto/helioselene/src/field/verified/invert.rs`) adds
+`2·MODULUS − 2^255` (`MODULUS_XOR_TWO_MODULUS`), then ORs bit 255
+(`| (add_two_modulus << (Limb::BITS - 1))`). That equals adding `2·MODULUS`
+only if bit 255 is 0 before the OR. The bit is already 1, and the result
+wrong, exactly when the signed difference `x` is below
+`−(MODULUS − MODULUS_255_DISTANCE)` (`MODULUS_255_DISTANCE` is in `verified/mod.rs`; the constant added equals
+`2^255 − 2·MODULUS_255_DISTANCE`). That needs one coefficient below about
+`2^123` and the other within about `2^123` of `MODULUS`. Nobody has shown an
+input that reaches this state.
 
 ---
 
