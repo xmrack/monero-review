@@ -412,9 +412,24 @@ for public and private zones.
   already connected; if nothing remains it retries without the subnet filter.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
-- **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
-  minute. An inbound peer that advertises `my_port` and answers a ping-back
+  syncing, it drops one synced non-anchor outbound peer. It does nothing
+  while the target height is above the chain height. It visits every zone,
+  but acts on a Tor or I2P zone only when the operator set an explicit
+  outgoing maximum: otherwise the option parser's -1 reaches the payload
+  handler's `set_max_out_peers` and is stored as an `unsigned int`, so the
+  zone never counts as full (`--tx-proxy` loop in
+  `node_server::handle_command_line`, `net_node.inl`; `proxy` constructor,
+  `net_node.h`). Hidden peers are never in `state_synchronizing`
+  (`process_payload_sync_data`, `cryptonote_protocol_handler.inl`), so a full
+  hidden zone with an explicit maximum loses a peer on every run that gets
+  past the height check.
+- **Promotion.** `gray_peerlist_housekeeping` (`net_node.inl`) tests one
+  random gray entry a minute. It skips a zone while
+  `needs_new_sync_connections` (`cryptonote_protocol_handler.inl`) returns
+  true for it. That function compares the public target height with the chain
+  height for every zone, Tor and I2P included, so housekeeping on a hidden
+  zone pauses while the public target is above the chain height and the zone
+  is below its stored outgoing limit. An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
 - **Sharing.** `get_peerlist_head` with `anonymize` shuffles the whole white
   list, keeps `P2P_DEFAULT_PEERS_IN_HANDSHAKE`, and zeroes `last_seen`;

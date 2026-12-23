@@ -308,13 +308,20 @@ peer unless each block's hash matches the expected hash for its height, the
 first `prev_id` matches the expected hash below it, and each later
 `prev_id` equals the previous block's hash. In `request_missing_objects`,
 `queue_proceed_init` applies `BLOCK_QUEUE_SIZE_THRESHOLD` (or
-`--block-download-max-size`); the `stripe_proceed_main` override applies
-only when `next_needed_height == bc_height`.
+`--block-download-max-size`). `stripe_proceed_main` does not override that
+limit: it only says whether the peer's stripe fits, and `proceed` also
+requires `queue_proceed`. When `queue_proceed_init` is false,
+`request_missing_objects` sets a `block_queue::download_limit`, and
+`block_queue::reserve_span` (`src/cryptonote_protocol/block_queue.cpp`) then
+refuses any span that does not start at the chain height, except an earlier
+one that connects to a known parent. Check with
+`git grep -n 'download_limit\|queue_proceed' -- src/cryptonote_protocol`.
 
 **A PR reintroduces this if it** downloads while ignoring
-`queue_proceed_init`; widens the `stripe_proceed_main` override; stores
-blocks before the `get_expected_hash` and `prev_id` checks; or moves
-per-peer sync state into a structure shared across connections.
+`queue_proceed_init`; stops passing the `download_limit` to `reserve_span`,
+or loosens it there; stores blocks before the `get_expected_hash` and
+`prev_id` checks; or moves per-peer sync state into a structure shared
+across connections.
 
 ### Transactions from invalid blocks stay in the mempool (2024, HackerOne #2315026)
 
