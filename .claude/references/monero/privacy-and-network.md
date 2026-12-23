@@ -405,14 +405,23 @@ for public and private zones.
   outbound peers by `first_seen`.
 - **Filling.** `connections_maker` tries anchors, then white until
   `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
-  stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+  stripe is needed), then gray; seeds when white is empty or nothing
+  connects. `node_server::get_seed_nodes` (`net_node.inl`) returns
+  `get_ip_seed_nodes` for the public zone and fixed addresses for Tor and
+  I2P; there is no DNS seed lookup (`git grep -n get_dns_seed_nodes -- src`
+  returns nothing).
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
+  syncing, it drops one synced non-anchor outbound peer, in every zone. Its
+  count skips an outbound peer whose reported `peer_id` is 0
+  (`if (!peer_id || context.m_is_income)` in
+  `t_cryptonote_protocol_handler::update_sync_search`), while
+  `node_server::get_outgoing_connections_count` (`net_node.inl`) includes it.
+  One such peer keeps the count below the outbound limit, so nobody is
+  dropped in that zone.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
   minute. An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
