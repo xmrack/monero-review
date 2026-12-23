@@ -3,7 +3,7 @@
 # No GitHub Actions, no secrets, no runner -- just your authenticated claude CLI.
 #
 #   ./review-local.sh 9876              # the standard review
-#   ./review-local.sh 9876 claude-fable-5-1
+#   ./review-local.sh 9876 claude-opus-5-6   # pin the model
 #   DEEP=1 ./review-local.sh 9876       # the full multi-agent deep review
 #   TESTS=1 ./review-local.sh 9876      # also build with ASan and run the tests
 #                                       # in an offline container (needs docker);
@@ -705,7 +705,7 @@ EARLIER_REVIEWS=$(GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" \
 
 # One model on both tiers -- deep buys more agents, not a better reader. EFFORT
 # was empty for deep while the unnamed default was Opus 5's `high`, which kept
-# it reproducing its one real measurement (3h13m, $99.79). Opus 5.5 and 5.6 default
+# it reproducing its one real measurement (3h13m, $99.79). Opus 5.6 defaults
 # to `medium`, so that empty value would now put deep below standard; `high` is
 # the level the measurement is believed to have run at. Mirrors the workflow's
 # router -- change both together.
