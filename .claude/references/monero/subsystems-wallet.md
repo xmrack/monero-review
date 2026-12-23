@@ -79,7 +79,7 @@ encrypted under keys derived from `m_custom_background_key` (itself
 so the password that opens the background cache is deliberately not the wallet
 password.
 
-Five things follow, and a diff can break each of them:
+Six things follow, and a diff can break each of them:
 
 - **The background instance must not hold a spend key.** A separate `wallet2`
   is built in `process_background_cache_on_open` with `m_is_background_wallet
@@ -109,6 +109,17 @@ Five things follow, and a diff can break each of them:
   (`process_background_cache_on_open`, under "If the background wallet files
   don't exist, recreate them"). A path that recreates on absence is a path
   an attacker can force by deleting.
+- **The replay is not rolled back on failure.**
+  `wallet2::process_background_cache` (see also `stop_background_sync` and
+  `process_background_cache_on_open`) detaches the wallet to `start_height`,
+  then replays the stored transactions. If one throws,
+  `reset_background_sync_data` never runs: `detach_blockchain` has already
+  emptied the stored transactions, but `first_refresh_done` and `start_height`
+  stay set. `wallet2::load` has a catch around
+  `process_background_cache_on_open`, and in reuse-password mode a later store
+  and open detaches again and replays nothing. The replay also scans without
+  precomputed data, so it throws on non-key outputs that the background scan
+  ignores (compare the two `check_acc_out_precomp` overloads).
 
 **Refresh** is traced step by step in `flows.md` §3. The load-bearing summary:
 the wallet recomputes every block id from the blob and chains `prev_id`, but

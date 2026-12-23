@@ -426,7 +426,7 @@ case still rests on the resync above. And a throw inside
 `m_multisig_rescan_info` installed, because it is cleared only at the end of
 `wallet2::refresh`.
 
-Three limits:
+Four limits:
 
 - **Only at or above the fork height.** State the daemon influenced below the
   point the wallet detaches to is untouched, and so is anything already written
@@ -446,6 +446,14 @@ Three limits:
   `import_blockchain`).
   A state you can drive into one of those throws is a finding about the detach
   itself, not something the detach refutes.
+- **Altered transactions under a real block never trigger it.** A daemon can
+  serve the real block blob with altered transaction blobs:
+  `wallet2::pull_and_parse_next_blocks` calls
+  `parse_and_validate_tx_base_from_blob` on each blob without comparing a hash
+  against the block's `tx_hashes`. The block id then matches the honest chain,
+  and `wallet2::process_parsed_blocks` calls `handle_reorg` only when the block
+  id differs from `m_blockchain`, so no later resync detaches the false or
+  missing transfers. Only a rescan removes them.
 
 ## Every key-image import with `check_spent` needs a trusted daemon
 
