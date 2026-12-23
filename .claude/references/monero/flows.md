@@ -47,8 +47,9 @@ attacker-exposed sequence in the daemon.
    (`levin_base.h`) carries `m_cb`, a `uint64_t` body length **read straight
    off the wire — the first attacker-controlled length in the daemon**. It is
    checked against `min(max_packet_size, get_max_bytes(command))`.
-   `cryptonote_connection_context::get_max_bytes`
-   (`src/cryptonote_basic/connection_context.cpp`) is the per-command table:
+   `cryptonote_connection_context::get_max_bytes` wraps
+   `cryptonote::get_command_max_bytes` (both in
+   `src/cryptonote_basic/connection_context.h`), the per-command table:
    handshake and timed_sync 64 KiB, ping and support_flags 4 KiB,
    `NEW_BLOCK` / `NEW_TRANSACTIONS` / `RESPONSE_GET_OBJECTS` 128 MB,
    `REQUEST_GET_OBJECTS` 2 MB, `REQUEST_CHAIN` 512 kB,
