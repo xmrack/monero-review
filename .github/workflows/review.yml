@@ -241,7 +241,7 @@ jobs:
           set -euo pipefail
           for i in 1 2 3; do
             meta=$(gh api "repos/$UPSTREAM/pulls/$PR" \
-              --jq '"base=\(.base.ref)\nmerged=\(.merged)\nmerge=\(.merge_commit_sha // "")"') && break
+              --jq '"base=\(.base.ref)\nhead=\(.head.sha)\nmerged=\(.merged)\nmerge=\(.merge_commit_sha // "")"') && break
             [ "$i" = 3 ] && exit 1
             sleep 10
           done
@@ -249,15 +249,19 @@ jobs:
       - name: Fetch the pull request
         env:
           base: ${{ steps.meta.outputs.base }}
+          head: ${{ steps.meta.outputs.head }}
           merged: ${{ steps.meta.outputs.merged }}
           merge: ${{ steps.meta.outputs.merge }}
         run: |
           set -euo pipefail
           [[ "$base" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::bad base branch"; exit 1; }
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head commit"; exit 1; }
           git clone -q --filter=blob:none --no-tags --single-branch --branch "$base" \
             "https://github.com/$UPSTREAM.git" src
           cd src
-          git fetch -q --filter=blob:none origin "+refs/pull/${{ matrix.pr }}/head:refs/heads/pr"
+          # By commit ID when GitHub has no refs/pull/N/head (see the review job).
+          git fetch -q --filter=blob:none origin "+refs/pull/${{ matrix.pr }}/head:refs/heads/pr" \
+            || git fetch -q --filter=blob:none origin "+$head:refs/heads/pr"
           git checkout -q pr
           if [ "$merged" = "true" ] && [ -n "$merge" ]; then
             base_sha=$(git rev-parse "$merge^1")
@@ -324,7 +328,7 @@ jobs:
           set -euo pipefail
           for i in 1 2 3; do
             meta=$(gh api "repos/$UPSTREAM/pulls/$PR" \
-              --jq '"base=\(.base.ref)\nmerged=\(.merged)\nmerge=\(.merge_commit_sha // "")"') && break
+              --jq '"base=\(.base.ref)\nhead=\(.head.sha)\nmerged=\(.merged)\nmerge=\(.merge_commit_sha // "")"') && break
             [ "$i" = 3 ] && exit 1
             sleep 10
           done
@@ -334,13 +338,17 @@ jobs:
         env:
           PR: ${{ matrix.pr }}
           base: ${{ steps.meta.outputs.base }}
+          head: ${{ steps.meta.outputs.head }}
         run: |
           set -euo pipefail
           [[ "$base" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::bad base branch"; exit 1; }
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::bad head commit"; exit 1; }
           git clone -q --filter=blob:none --no-tags --single-branch --branch "$base" \
             "https://github.com/$UPSTREAM.git" src
           cd src
-          git fetch -q --filter=blob:none origin "+refs/pull/$PR/head:refs/heads/pr"
+          # By commit ID when GitHub has no refs/pull/N/head (see the review job).
+          git fetch -q --filter=blob:none origin "+refs/pull/$PR/head:refs/heads/pr" \
+            || git fetch -q --filter=blob:none origin "+$head:refs/heads/pr"
           git checkout -q pr
           # Only when C or C++ moves; not `grep -q` (see the tests job).
           if git diff --name-only "$(git merge-base origin/"$base" pr)...pr" \
@@ -418,11 +426,25 @@ jobs:
             rm -f "$pr_json"
             sleep "$wait"
           done
-          read -r BASE STATE MERGE < <(jq -r '"\(.base.ref) \(if .merged then "merged" else .state end) \(.merge_commit_sha // "")"' "$pr_json" 2>/dev/null) || true
-          if ! [[ "$BASE" =~ ^[A-Za-z0-9._/-]+$ && "$STATE" =~ ^(open|closed|merged)$ ]]; then
-            echo "::error::could not determine the base branch for PR ${{ matrix.pr }}"
+          read -r BASE STATE HEAD_OID MERGE < <(jq -r '"\(.base.ref) \(if .merged then "merged" else .state end) \(.head.sha) \(.merge_commit_sha // "")"' "$pr_json" 2>/dev/null) || true
+          if ! [[ "$BASE" =~ ^[A-Za-z0-9._/-]+$ && "$STATE" =~ ^(open|closed|merged)$ && "$HEAD_OID" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::could not determine the base branch and head commit for PR ${{ matrix.pr }}"
             exit 1
           fi
+          # A commit GitHub names but does not have is this pull request's own fault:
+          # charged, so it cannot hold the queue head. Any other git error, such as a
+          # timeout, is not. `Record failed attempt` needs HEAD_SHA, otherwise set below.
+          giterr="$RUNNER_TEMP/git.err"
+          : > "$giterr"
+          fault() {
+            cat "$giterr"
+            echo "::error::PR ${{ matrix.pr }}: $1"
+            if [ ! -s "$giterr" ] || grep -q 'not our ref' "$giterr"; then
+              echo "HEAD_SHA=${HEAD_OID:0:12}" >> "$GITHUB_ENV"
+              echo "PR_FAULT=$1" >> "$GITHUB_ENV"
+            fi
+            exit 1
+          }
           echo "PR ${{ matrix.pr }} targets $BASE"
 
           # A backport (swept after master) or a by-number dispatch. The review
@@ -435,9 +457,14 @@ jobs:
             "https://github.com/$UPSTREAM.git" .
           # origin/base is a stable name the skills can use whatever the branch
           # is called, so the review command never has to know.
-          git fetch --filter=blob:none origin \
-            "+refs/heads/$BASE:refs/remotes/origin/base" \
-            "+refs/pull/${{ matrix.pr }}/head:refs/heads/pr"
+          git fetch --filter=blob:none origin "+refs/heads/$BASE:refs/remotes/origin/base"
+          # GitHub can lack refs/pull/N/head for an open pull request. The API still names
+          # the head commit, and the server gives it by ID.
+          if ! git fetch --filter=blob:none origin "+refs/pull/${{ matrix.pr }}/head:refs/heads/pr"; then
+            echo "::warning::could not fetch refs/pull/${{ matrix.pr }}/head; trying commit ${HEAD_OID:0:12} by ID"
+            git fetch --filter=blob:none origin "+$HEAD_OID:refs/heads/pr" 2> "$giterr" \
+              || fault "head commit unavailable"
+          fi
           git checkout --quiet pr
           # A merged pull request's findings are read again on master, which
           # may have fixed them since. A closed unmerged one never landed, so
@@ -448,11 +475,10 @@ jobs:
             # The base branch's tip already contains a merged pull request, so
             # origin/base...HEAD is empty. Diff against the branch as it stood
             # when the pull request merged: the merge commit's first parent.
-            if [ -z "$MERGE" ] || ! git update-ref refs/remotes/origin/base "$(git rev-parse --verify "$MERGE^1")"; then
-              echo "::error::cannot find the merge commit for PR ${{ matrix.pr }} on $BASE"
-              echo "PR_FAULT=merge commit unavailable" >> "$GITHUB_ENV"
-              exit 1
-            fi
+            : > "$giterr"
+            [ -n "$MERGE" ] && parent=$(git rev-parse --verify "$MERGE^1" 2> "$giterr") \
+              || fault "merge commit unavailable"
+            git update-ref refs/remotes/origin/base "$parent"
             echo "PR ${{ matrix.pr }} merged as ${MERGE:0:12}; diffing against its first parent"
             git fetch --filter=blob:none origin "+refs/heads/master:refs/remotes/origin/master"
             echo "MASTER_SHA=$(git rev-parse origin/master | cut -c1-12)" >> "$GITHUB_ENV"
@@ -1274,6 +1300,7 @@ jobs:
           echo "CLAUDE_SANDBOX_SETTINGS=$settings" >> "$GITHUB_ENV"
 
       - name: Fingerprint what later steps run
+        id: fingerprint
         run: /usr/bin/bash "$RUNNER_TEMP/harness-scripts/fingerprint.sh" snap "$RUNNER_TEMP/exec.fp"
 
       - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
@@ -1441,8 +1468,11 @@ jobs:
       # patches. scripts/disclosure_gate.md is its prompt; disclosure.py checks the
       # verdict. Prints nothing and always succeeds. A failed run is asked again, an
       # answer is final, and no usable verdict routes private.
+      #
+      # Skipped when the fingerprint was never taken: the review did not run, and the
+      # check would report a setup failure as tampering.
       - name: Ask the disclosure gate
-        if: always()
+        if: always() && steps.fingerprint.outcome == 'success'
         timeout-minutes: 50
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -1532,7 +1562,7 @@ jobs:
       # review repeating one goes private (previously-private in disclosure.py).
       # Prints nothing; a failed read routes private.
       - name: Read the disclosure repository
-        if: always()
+        if: always() && steps.fingerprint.outcome == 'success'
         timeout-minutes: 5
         env:
           GH_TOKEN: ${{ secrets.DISCLOSURE_TOKEN }}
