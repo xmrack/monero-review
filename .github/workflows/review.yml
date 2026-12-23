@@ -1487,7 +1487,7 @@ jobs:
             # The strategic model first, when there is one, as an extra attempt with at
             # most half the time; the review's model keeps its three.
             waits="0 60 240"
-            # Effort max: one call per review, and a wrong "public" publishes a live
+            # Effort xhigh: one call per review, and a wrong "public" publishes a live
             # CRITICAL or HIGH. Each attempt still gets what is left of the deadline.
             model=${MODEL:-claude-opus-5-6}
             if [ -n "${STRATEGIC:-}" ]; then waits="0 $waits"; model=$STRATEGIC; fi
@@ -1499,7 +1499,7 @@ jobs:
               timeout -k 30 "$left" "$CLAUDE_CLI" -p "$prompt" \
                 --settings "$CLAUDE_SANDBOX_SETTINGS" \
                 --permission-mode default --setting-sources project \
-                --model "$model" --effort max \
+                --model "$model" --effort xhigh \
                 --max-turns 60 \
                 --allowedTools "Read,Grep,Glob,Bash(git diff:*),Bash(git show:*),Bash(git log:*),Bash(git grep:*),Bash(git merge-base:*),Bash(git rev-parse:*),Bash(git cat-file:*),Bash(git ls-tree:*),Bash(git describe:*)" \
                 --disallowedTools "Write,Edit,$DISALLOWED_TOOLS" \

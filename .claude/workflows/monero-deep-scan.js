@@ -590,7 +590,7 @@ const BOUNDED = PROFILE === 'standard'
 // The harness's STRATEGIC_MODEL, which PR_CONTEXT.md names for pull requests by
 // MONERO_DEVELOPERS: it models the threats and decides the verdicts (Verify,
 // Re-look, Recheck on master), at effort high, its own starting point, unless the
-// call names a level of its own (Re-look asks for max). Only a
+// call names a level of its own (Verify and Re-look ask for xhigh). Only a
 // top-tier model is taken; the harness checks the log for what the Lead passed.
 const strategicArg = typeof a.strategicModel === 'string'
   ? a.strategicModel.replace(/^\s*Strategic model:/i, '').trim() : ''
@@ -2379,10 +2379,9 @@ const advocated = await parallel(marginal.map((r) => () => decide(
    'is demonstrably wrong about the code, and cite the line that shows it. If the',
    'rejections hold up, say so -- that is the common and useful answer.',
   ].join('\n'),
-  // Effort max on both profiles and either model: a Re-look runs only for a
-  // near-miss, which is where the panel can lose a real finding, so it is rare
-  // and the one place more reasoning buys coverage directly.
-  { label: 'relook:' + r.candidate.id, phase: 'Re-look', effort: 'max',
+  // Effort xhigh on both profiles and either model, like the panel it checks: a
+  // Re-look runs only for a near-miss, where the panel can lose a real finding.
+  { label: 'relook:' + r.candidate.id, phase: 'Re-look', effort: 'xhigh',
     schema: ADVOCATE_SCHEMA, agentType: 'monero-verifier' },
 )))
 
