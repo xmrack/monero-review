@@ -326,7 +326,7 @@ control. The daemon is untrusted and the keys are in the process.
 9. **`wallet2::store`** — not part of refresh. The cache is chacha20-encrypted
    with **no MAC**: confidential, not authenticated.
 
-**What the wallet takes on trust from the daemon, and cannot check:**
+**What the wallet takes on trust from the daemon, and does not check:**
 
 - `m_global_output_index`, copied verbatim from `res.output_indices`. Unused
   during scanning; used later to build ring offsets when spending.
@@ -335,7 +335,15 @@ control. The daemon is untrusted and the keys are in the process.
 - **The pairing of a served tx blob with the block's `tx_hashes` entry.** The
   txid recorded on a `transfer_details` comes from the block header; the
   contents come from a separately supplied blob, and nothing checks the two
-  match.
+  match. For version 2 and later transactions the wallet could: a pruned
+  `/getblocks.bin` reply carries a `prunable_hash` with each tx blob
+  (`tx_blob_entry::prunable_hash` in
+  `src/cryptonote_protocol/cryptonote_protocol_defs.h`, filled by
+  `BlockchainLMDB::get_blocks_from` and forwarded by
+  `core_rpc_server::handle_get_blocks`), which is enough to recompute the txid.
+  `src/cryptonote_protocol/block_entry_utils.h` uses it with
+  `get_pruned_transaction_hash` for the node's own sync. Only pruned version 1
+  bodies cannot be checked.
 
 **Traps.**
 
