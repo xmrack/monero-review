@@ -16,8 +16,6 @@ on:
         options:
           - auto
           - claude-opus-5-6
-          - claude-opus-5-5
-          - claude-fable-5-1
       # Anything but `deep` is the standard review; a `schedule` tick sends no
       # inputs and gets standard.
       mode:
