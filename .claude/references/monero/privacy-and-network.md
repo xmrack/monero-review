@@ -403,16 +403,37 @@ for public and private zones.
 - **Lists** (`peerlist_manager`, `net_peerlist.h`): white, one entry per host
   (`evict_host_from_peerlist`); gray, keyed by address and port; anchor,
   outbound peers by `first_seen`.
-- **Filling.** `connections_maker` tries anchors, then white until
+- **Filling.** While a zone has fewer outbound connections than its white
+  share, `connections_maker` tries anchors, then white until
   `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
-  stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+  stripe is needed), then gray. At or above that share it tries gray first and
+  white second, so a single vacancy in a nearly full zone of a synced node is
+  refilled from gray first (the `if(conn_count < expected_white_connections)`
+  branch and its `else`, `src/p2p/net_node.inl`). The pruning-stripe test in
+  the assignment of `expected_white_connections` uses the public sync state
+  for every zone, Tor and I2P included. Seeds (`get_ip_seed_nodes`,
+  `get_dns_seed_nodes`) are used when white is empty or nothing connects.
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
+  While a pruning stripe is needed, it also skips each candidate whose nonzero
+  `pruning_seed` is not on the stripe from
+  `get_next_needed_pruning_stripe().second`, and puts matching candidates
+  first; unpruned ones always pass this rule (the `filtered` loop;
+  `git grep -n next_needed_pruning_stripe -- src/p2p/net_node.inl`). That
+  stripe comes from a tally of connected peers by claimed seed and state,
+  inbound peers included, with no check on claimed height
+  (`get_next_needed_pruning_stripe` in
+  `src/cryptonote_protocol/cryptonote_protocol_handler.inl`).
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
+  syncing, it drops one synced non-anchor outbound peer, in every zone. It
+  returns early while the target height is above the local height
+  (`if (target > height)`), so this churn stops during sync. In a Tor or I2P
+  zone the syncing count is always 0, because the non-public branch of
+  `process_payload_sync_data` calls `set_state_normal`, so a full hidden zone
+  always meets the drop condition once the node is synced (both in
+  `src/cryptonote_protocol/cryptonote_protocol_handler.inl`).
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
   minute. An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
