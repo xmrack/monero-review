@@ -405,14 +405,30 @@ for public and private zones.
   outbound peers by `first_seen`.
 - **Filling.** `connections_maker` tries anchors, then white until
   `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
-  stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+  stripe is needed), then gray; seeds when white is empty or nothing
+  connects. `node_server::get_seed_nodes` (`net_node.inl`) returns hardcoded
+  addresses for each zone, the public ones from `get_ip_seed_nodes`; there is
+  no DNS seed lookup (`git grep -n get_dns_seed_nodes -- src` finds nothing).
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
+  syncing, it drops one synced outbound peer.
+  - *Tor and I2P zones* rotate only when `--tx-proxy` or `--i2p-sam` gives an
+    explicit outbound count. The `proxy` and `i2p_sam_config` constructors
+    (`net_node.h`) default it to -1, `node_server::handle_command_line` passes
+    that raw value on (`git grep -n 'm_payload_handler.set_max_out_peers' -- src`),
+    and `t_cryptonote_protocol_handler::set_max_out_peers` takes an
+    `unsigned int`, so the slots never count as full. With an explicit count
+    the "fewer than" test always passes, because hidden peers are always
+    `state_normal` (`process_payload_sync_data`).
+  - *The anchor exemption has no effect.* `m_anchor` is set only in
+    `node_server::connect_and_handshake_with_peer` (`net_node.inl`;
+    `git grep -n m_anchor -- src`), on the copy of the context that the
+    connect function returns, and `do_handshake_with_peer` then overwrites
+    that copy (`context_ = context`). The live connection's flag stays false,
+    so `update_sync_search` and `should_drop_connection` can drop anchor peers.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
   minute. An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.

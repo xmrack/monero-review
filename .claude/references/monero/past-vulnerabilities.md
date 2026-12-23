@@ -503,6 +503,12 @@ An interim remove-then-open fix only narrowed the race.
 **Fix today.** `wallet_rpc_server` uses `tools::private_file::drop_and_recreate`
 (`src/common/util.cpp`), which removes any existing file and calls
 `private_file::create` with `O_EXCL` on POSIX (`CREATE_NEW` on Windows).
+Exclusive creation is the only part of the fix that covers Windows. That
+branch sets an explicit DACL (`SetSecurityDescriptorDacl`) but never calls
+`SetSecurityDescriptorControl` to set `SE_DACL_PROTECTED`
+(`git grep -n SE_DACL_PROTECTED -- src contrib` finds nothing), so the
+directory's inheritable entries still apply to the login file. Do not treat
+the Windows login file as owner-only.
 
 **A PR reintroduces this if it** creates a secret-holding file without
 `O_EXCL`, or with `open`/`fopen` and a predictable name in a shared
