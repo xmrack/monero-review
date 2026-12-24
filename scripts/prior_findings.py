@@ -33,6 +33,9 @@ import re
 import sys
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import issue_parts  # noqa: E402
+
 API = os.environ.get("API", "https://api.github.com")
 TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 REVIEW_BOT = os.environ.get("REVIEW_BOT", "github-actions[bot]")
@@ -140,16 +143,34 @@ def listing(repo, pr, state):
     return issues, False
 
 
+def whole(repo, issues):
+    """The issues, each body followed by the parts of its report that are in
+    comments. Anyone can comment here, so only a trusted account's are read."""
+    trusted = {REVIEW_BOT, repo.split("/")[0]}
+    for issue in issues:
+        body = issue.get("body") or ""
+        if (not issue.get("comments") or not issue_parts.continues(body) or "pull_request" in issue
+                or (issue.get("user") or {}).get("login") not in trusted):
+            continue
+        try:
+            rows = get(f"/repos/{repo}/issues/{issue['number']}/comments", {"per_page": 100})
+            issue["body"] = issue_parts.join(body, [
+                c.get("body") or "" for c in rows if (c.get("user") or {}).get("login") in trusted])
+        except Exception as exc:  # noqa: BLE001 -- the first part still counts
+            print(f"warn: the comments of #{issue['number']} could not be read ({exc})", file=sys.stderr)
+    return issues
+
+
 def count(args):
     any_author = args[:1] == ["--any-author"]
     repo, pr = args[1:3] if any_author else args[:2]
     if not pr.isdigit():
         return 1
     try:
-        issues, whole = listing(repo, pr, "all")
+        issues, complete = listing(repo, pr, "all")
     except Exception:  # noqa: BLE001 -- a count is shown or left out, never guessed
         return 1
-    if not whole:
+    if not complete:
         return 1
     print(reviews(issues, repo.split("/")[0], pr, any_author))
     return 0
@@ -158,7 +179,7 @@ def count(args):
 def main():
     repo, pr, head = sys.argv[1], sys.argv[2], sys.argv[3][:12]
     issues, _ = listing(repo, pr, "open")
-    print(json.dumps(select(issues, repo.split("/")[0], pr, head), indent=1))
+    print(json.dumps(select(whole(repo, issues), repo.split("/")[0], pr, head), indent=1))
 
 
 if __name__ == "__main__":
