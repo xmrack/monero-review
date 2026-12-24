@@ -57,8 +57,8 @@ rules themselves live in `.claude/specs/`, `.claude/skills/` and
   researcher. The Lead, mapping and research stay on the review's model,
   which is where the tokens go. The harness picks the model, never the
   review's own; the Lead only passes its line on, and the workflow takes only
-  a top-tier model, at effort high (xhigh for the Verify panel, the
-  Re-look and the disclosure gate, on either model). Text that steers the Lead can still change
+  a top-tier model, at effort high (xhigh for the Re-look, the
+  disclosure gate and, at deep, the Verify panel, on either model). Text that steers the Lead can still change
   what it passes, so the harness reads the log for what it passed, which
   models served the run, and, from the workflow's own progress record, whether
   the strategic model answered any threat-model or verdict call. A mismatch
