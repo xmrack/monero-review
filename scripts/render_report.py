@@ -223,6 +223,34 @@ def recount(body, n):
     return "\n".join(lines)
 
 
+def finding_lines(f, angles):
+    tail = " · not introduced by this pull request" if f["provenance"] == "pre-existing" else ""
+    out = [f"### [{f['severity']}] {title(f['title'])}", ""]
+    out += [site_line(s, angles, tail) for s in f["sites"]]
+    if len(f["sites"]) > 1 and f.get("sameDefectBecause", "").strip():
+        out.append(f"Same defect because: {text(f['sameDefectBecause'])}")
+    out.append("")
+    if f.get("panelSplit", "").strip():
+        out += [f"**Panel split.** {text(f['panelSplit'])}", ""]
+    out += [f"**Defect.** {text(f['defect'])}", "",
+            f"**Impact.** {text(f['impact'])}",
+            f"**Needs:** {text(f['needs'])}", "",
+            f"**Fix.** {text(f['fix'])}", "",
+            f"**Where it came from.** {CAME_FROM[f['provenance']]}: {text(f['cameFrom'])}", ""]
+    if f.get("onMaster", "").strip():
+        out += [f"**On master.** {text(f['onMaster'])}", ""]
+    return out
+
+
+def fixed_lines(x):
+    out = [f"### {title(x['title'])} (was {x['was']})", ""]
+    out += [f"`{s['path']}:{s['line']}` · `{symbol(s['symbol'])}` · confirmed on the pull request's head"
+            for s in x["sites"]]
+    shas = ", ".join(f"`{c['sha']}`" + (f" (PR {c['pr']})" if "pr" in c else "") for c in x["fixedBy"])
+    return out + ["", f"**Defect.** {text(x['defect'])}", "",
+                  f"**Fixed on master.** {text(x['fixedOnMaster'])} Fixed by {shas}.", ""]
+
+
 def render(r, earlier=None):
     angles = r["stamp"]["angles"]
     out = [f"# Security review of {title(r['prTitle'])}", "",
@@ -245,21 +273,7 @@ def render(r, earlier=None):
                        f"{cell(f['where'])} | {cell(f['fixBrief'])} |")
         out.append("")
     for f in findings:
-        tail = " · not introduced by this pull request" if f["provenance"] == "pre-existing" else ""
-        out += [f"### [{f['severity']}] {title(f['title'])}", ""]
-        out += [site_line(s, angles, tail) for s in f["sites"]]
-        if len(f["sites"]) > 1 and f.get("sameDefectBecause", "").strip():
-            out.append(f"Same defect because: {text(f['sameDefectBecause'])}")
-        out.append("")
-        if f.get("panelSplit", "").strip():
-            out += [f"**Panel split.** {text(f['panelSplit'])}", ""]
-        out += [f"**Defect.** {text(f['defect'])}", "",
-                f"**Impact.** {text(f['impact'])}",
-                f"**Needs:** {text(f['needs'])}", "",
-                f"**Fix.** {text(f['fix'])}", "",
-                f"**Where it came from.** {CAME_FROM[f['provenance']]}: {text(f['cameFrom'])}", ""]
-        if f.get("onMaster", "").strip():
-            out += [f"**On master.** {text(f['onMaster'])}", ""]
+        out += finding_lines(f, angles)
     if r["earlier"]:
         out += ["## Earlier findings", ""]
         for status in EARLIER_ORDER:
@@ -272,12 +286,7 @@ def render(r, earlier=None):
     if r["fixedOnMaster"]:
         out += ["## Fixed on master", ""]
         for x in r["fixedOnMaster"]:
-            out += [f"### {title(x['title'])} (was {x['was']})", ""]
-            out += [f"`{s['path']}:{s['line']}` · `{symbol(s['symbol'])}` · confirmed on the pull request's head"
-                    for s in x["sites"]]
-            shas = ", ".join(f"`{c['sha']}`" + (f" (PR {c['pr']})" if "pr" in c else "") for c in x["fixedBy"])
-            out += ["", f"**Defect.** {text(x['defect'])}", "",
-                    f"**Fixed on master.** {text(x['fixedOnMaster'])} Fixed by {shas}.", ""]
+            out += fixed_lines(x)
     for heading, key in (("Needs human review", "needsHumanReview"),
                          ("Comment discrepancy", "commentDiscrepancy")):
         if r[key]:

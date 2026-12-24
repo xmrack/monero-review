@@ -3,8 +3,11 @@
 
     private_findings.py <disclosure-repo> > private.json
 
-Reads every OPEN issue in the disclosure repository: an open issue is still
-under embargo, and a closed one has been released or dismissed. For each it
+Reads every OPEN issue in the disclosure repository, with the comments a long
+report continues in: an open issue is still under embargo, and a closed one has
+been released or dismissed. An issue titled `Withheld findings:` holds what a
+public review left out, so it puts its findings under embargo and not its pull
+request: no number is returned for it. For each it
 returns the pull request number from its title, whether it is an unverified
 report, and every finding heading outside `## Refuted`, with severity and
 locator.
@@ -28,6 +31,9 @@ import re
 import sys
 import time
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import issue_parts  # noqa: E402
 
 API = os.environ.get("API", "https://api.github.com")
 TOKEN = os.environ.get("GH_TOKEN", "")
@@ -69,6 +75,22 @@ def findings_of(body):
     return out
 
 
+def report_of(repo, issue):
+    """The issue's report, the parts in its comments included."""
+    body = issue.get("body") or ""
+    if not issue.get("comments") or not issue_parts.continues(body):
+        return body
+    comments = []
+    for page in range(1, 11):
+        rows = get(f"/repos/{repo}/issues/{issue['number']}/comments", {"per_page": 100, "page": page})
+        if not isinstance(rows, list):
+            raise ValueError("comments")
+        comments.extend(rows)
+        if len(rows) < 100:
+            break
+    return issue_parts.join(body, [c.get("body") or "" for c in comments])
+
+
 def main():
     if not TOKEN:
         sys.exit(1)
@@ -91,7 +113,7 @@ def main():
         out.append({"issue": issue["number"],
                     "pr": title.group(2) if title else "",
                     "unverified": bool(title) and title.group(1) != "Review",
-                    "findings": findings_of(issue.get("body") or "")})
+                    "findings": findings_of(report_of(repo, issue))})
     json.dump({"ok": True, "issues": out}, sys.stdout)
 
 

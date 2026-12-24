@@ -2,7 +2,7 @@
 """Decide where a review is published: this public repository, or the private
 disclosure repository.
 
-    python3 scripts/disclosure.py [--verdict verdict.json] [--private private.json --pr N] [review.md]
+    python3 scripts/disclosure.py [--verdict verdict.json] [--private private.json --pr N] [--split DIR] [review.md]
     python3 scripts/disclosure.py --severe review.md     # findings the gate must judge
     python3 scripts/disclosure.py --strip review.md      # body for the issue
     python3 scripts/disclosure.py --summary [--verdict verdict.json] [--private private.json --pr N] review.md
@@ -10,15 +10,23 @@ disclosure repository.
 
 Deciding prints two lines and nothing else:
 
-    route=public|private
+    route=public|private|split
     reason=<why, or empty>
+
+`split` only with --split, and only when all of these hold: every private
+reason names one finding, for being in live code or for matching one under
+embargo; public_copy.py wrote a copy of the report without those findings and
+its check cleared it; and nothing left in that copy is private by the rules
+below. The copy is then published, and only the withheld findings are private.
+Every other private report stays private whole.
 
 --severe prints the heading of every surviving CRITICAL or HIGH finding, one
 per line, for the disclosure gate's prompt.
 
 --strip prints the report with every disclosure marker removed, using the same
 pattern that decided the route, so a marker that routed a review private can
-never survive into the issue it files.
+never survive into the issue it files. The stamp's privacy and funds counts go
+too: they count what was proposed, withheld findings included.
 
 --check prints nothing and exits 0 when the gate answered with a JSON
 object, 1 when it did not (a 429, the turn cap), so the workflow asks again
@@ -149,6 +157,7 @@ FIXED_WAS = re.compile(r"\(\s*was\s+(CRITICAL|HIGH|MEDIUM|LOW)\s*\)\s*$", re.IGN
 # the strict parse cannot read, which routes private.
 FIXED_SECTION_LOOSE = re.compile(r"^#{1,6}\s*[*_]*\s*Fixed\s+on\s+master", re.MULTILINE | re.IGNORECASE)
 STAMP_FIXED = re.compile(r"<!--\s*deep-scan\b[^>]*?\sfixedOnMaster=(\d+)", re.IGNORECASE)
+STAMP_CLASSES = re.compile(r"^<!-- deep-scan [^>\n]*-->$", re.MULTILINE)
 # The finding's locator, the line under its heading: `path:line` · `symbol`.
 LOCATOR = re.compile(r"^\s*(`[^`\n]+`(?:\s*·\s*`[^`\n]+`)?)", re.MULTILINE)
 
@@ -452,6 +461,38 @@ def route(text, verdict=None, expected=False, private=None, pr=""):
     return "public", ""
 
 
+def withholdable(text, verdict, expected=False, private=None, pr=""):
+    """The headings that make this report private, when nothing else does and
+    the gate's verdict holds up. None otherwise."""
+    found, gated = reasons_for(text, verdict, expected, private, pr)
+    if not found or not gated:
+        return None
+    heads = {same_finding(head) for head, _ in all_findings(text)}
+    if any(item["rule"] not in ("live-code", "previously-private")
+           or same_finding(item["finding"]) not in heads for item in found):
+        return None
+    return {same_finding(item["finding"]) for item in found}
+
+
+def split_holds(text, verdict, expected, private, pr, folder):
+    """True when public_copy.py's copy can be published in this report's place.
+    It was made before the private repository was read, so a match found since
+    must already be among the findings it withheld."""
+    heads = withholdable(text, verdict, expected, private, pr)
+    if not heads:
+        return False
+    with open(os.path.join(folder, "state.json"), encoding="utf-8") as fh:
+        state = json.load(fh)
+    with open(os.path.join(folder, "public.md"), encoding="utf-8") as fh:
+        copy = fh.read()
+    withheld = set(state["withheld"])
+    return (state["cleared"] is True and heads <= withheld and bool(copy.strip())
+            and os.path.getsize(os.path.join(folder, "withheld.md")) > 0
+            and not withheld & {same_finding(head) for head, _ in all_findings(copy)}
+            and not floor_reasons(copy) and not markers(copy)
+            and not private_reasons(copy, private, pr))
+
+
 WHY = {
     "live-code": "A CRITICAL or HIGH finding is in code that is already live.",
     "critical-fix": "The pull request patches a CRITICAL vulnerability in live code.",
@@ -486,7 +527,9 @@ def summary(text, verdict=None, expected=False, private=None, pr=""):
 
 
 def strip(text):
-    """The report with every marker, and the line it sat on when alone, cut."""
+    """The report with every marker, and the line it sat on when alone, cut,
+    and the stamp without its privacy and funds counts."""
+    text = STAMP_CLASSES.sub(lambda m: re.sub(r"\s(?:privacy|funds)=\d+", "", m.group(0)), text)
     text = re.sub(r"(?m)^[ \t]*" + MARKER.pattern + r"[ \t]*\n?", "", text,
                   flags=re.IGNORECASE | re.DOTALL)
     return MARKER.sub("", text)
@@ -508,6 +551,11 @@ def main():
     if "--pr" in args:
         i = args.index("--pr")
         pr = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+    split = None
+    if "--split" in args:
+        i = args.index("--split")
+        split = args[i + 1] if i + 1 < len(args) else None
         del args[i:i + 2]
     if args[:1] == ["--strip"]:
         path = args[1] if len(args) > 1 else "review.md"
@@ -554,6 +602,13 @@ def main():
                                    verdict_path is not None, private_path, pr)
             except Exception:  # noqa: BLE001 -- any parsing failure fails closed
                 where, why = "private", "unreadable"
+            try:
+                if where == "private" and split and split_holds(
+                        text, read_verdict(verdict_path), verdict_path is not None,
+                        private_path, pr, split):
+                    where = "split"
+            except Exception:  # noqa: BLE001 -- no usable copy: the whole report is private
+                where = "private"
     print(f"route={where}")
     print(f"reason={why}")
 

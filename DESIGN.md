@@ -151,6 +151,27 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
 - Disclosure: the repository, run logs and artifacts are public. A report that
   says it is about a critical fix leaks the moment it is copied, even from the
   private repository. A fix on master is not a fix in a release.
+- A report that is private only for CRITICAL or HIGH findings in live code is
+  split: those findings are filed privately and the rest is published. Any
+  other reason (a critical fix, a repeat of an embargoed finding outside the
+  withheld ones, an open private review of the same pull request, no usable
+  verdict) keeps it private whole. `scripts/public_copy.py` rebuilds the report
+  from its fields without the findings, never by editing text, and a model with
+  no tools names every passage left that gives one away, until it names none;
+  after four rounds, or on any answer it cannot read, the whole report is
+  private. The private issue is filed first and is titled `Withheld findings:`,
+  not `Review:`, so it neither counts as a review nor sends the pull request's
+  next one private whole. It also keeps every passage that was cut.
+- A split report does not say it was split: that would point at its pull
+  request. Every public report carries the same line instead, that live
+  CRITICAL and HIGH findings are reported privately and not listed or counted.
+  The stamp's `privacy` and `funds` counts are cut from every issue for the
+  same reason.
+- A report over GitHub's 65,536 characters continues in comments on its issue.
+  `scripts/issue_parts.py` cuts it at a section, a finding or a paragraph and
+  marks each part, and `prior_findings.py` and `private_findings.py` read the
+  parts back, or a finding in a comment would be lost to the next review.
+  `scripts/test_public_copy.py` covers this and the split.
 - `owner/repo#N` and github.com pull links make GitHub post a reference event
   on the upstream pull request. `scripts/neutralise.py` strips them, as a
   regex over prose.
