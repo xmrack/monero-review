@@ -412,9 +412,25 @@ for public and private zones.
   already connected; if nothing remains it retries without the subnet filter.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
+  syncing, it drops one synced non-anchor outbound peer, in every zone. It
+  returns at once while the target height is above the local height. One
+  public peer's unverified height claim, with a top block the node does not
+  know, raises that target until the peer disconnects
+  (`process_payload_sync_data`, `on_connection_close`). "Full" here is not
+  the count from `get_outgoing_connections_count` (`src/p2p/net_node.inl`):
+  only outbound peers with a nonzero `peer_id` in `state_synchronizing` or
+  `state_normal` count (`update_sync_search`,
+  `src/cryptonote_protocol/cryptonote_protocol_handler.inl`).
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
-  minute. An inbound peer that advertises `my_port` and answers a ping-back
+  minute. The promoted entry keeps the gossiped `id`, `pruning_seed` and
+  `rpc_port`: housekeeping discards the peer ID that
+  `check_connection_and_handshake_with_peer` returned. No code on the
+  receiving path checks an entry's `id` (`nodetool::sanitize_peerlist` does
+  not), and `peerlist_manager::append_with_peer_gray`
+  (`src/p2p/net_peerlist.h`) lets later gossip overwrite it. `is_peer_used`
+  (`src/p2p/net_node.inl`) then skips any public entry whose `id` equals the
+  node's own `m_peer_id`, or matches a connected peer on the same host.
+  An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
 - **Sharing.** `get_peerlist_head` with `anonymize` shuffles the whole white
   list, keeps `P2P_DEFAULT_PEERS_IN_HANDSHAKE`, and zeroes `last_seen`;
