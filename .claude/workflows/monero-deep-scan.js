@@ -37,8 +37,10 @@ export const meta = {
 //     panel then refuted unanimously.
 //   - the third verifier angle, and the advocate re-look that only a
 //     three-angle split can trigger.
-//   - top-tier effort outside research and Verify: thinking tokens were 80% of
-//     the output bill. Research cells and the panel kept xhigh (Dec 2026).
+//   - top-tier effort, except for the Re-look: thinking tokens were 80% of the
+//     output bill. With research and Verify at xhigh (18 to 24 Dec 2026) the
+//     average review cost $11.73 on Opus 5.5, against $6.82 before, and the
+//     queue kept hitting the account's usage limit.
 // What it keeps: the partition and its coverage check, the deferral
 // adjudicators (cheap, and the only thing standing between an observation
 // somebody wrote down and nobody reading it), and a counted panel.
@@ -590,8 +592,9 @@ const BOUNDED = PROFILE === 'standard'
 // The harness's STRATEGIC_MODEL, which PR_CONTEXT.md names for pull requests by
 // MONERO_DEVELOPERS: it models the threats and decides the verdicts (Verify,
 // Re-look, Recheck on master), at effort high, its own starting point, unless the
-// call names a level of its own (Verify and Re-look ask for xhigh). Only a
-// top-tier model is taken; the harness checks the log for what the Lead passed.
+// call names a level of its own (the Re-look asks for xhigh, and so does Verify at
+// deep). Only a top-tier model is taken; the harness checks the log for what the
+// Lead passed.
 const strategicArg = typeof a.strategicModel === 'string'
   ? a.strategicModel.replace(/^\s*Strategic model:/i, '').trim() : ''
 const STRATEGIC = /^claude-(?:mythos|fable|opus)(?:-[0-9]+)+$/.test(strategicArg) ? strategicArg : null
@@ -738,12 +741,12 @@ const ANGLE_BRIEF = {
 // rather than an `effort: undefined` key, so the deep path passes no effort at
 // all and keeps each agent's own frontmatter default.
 const EFFORT = BOUNDED ? { effort: 'high' } : {}
-// Except the first-round research cells, the prior-findings pass and the
-// Verify panel, which run at xhigh on both profiles (the agents' own default)
-// and on the strategic model too: they find and decide the findings, and the
-// rest of the fleet only re-reads or files what they produced. The second
-// looks (seams, gap, adjudicate) keep their measured `high`.
-const READ = { effort: 'xhigh' }
+// The first-round research cells, the prior-findings pass and the Verify panel
+// find and decide the findings, so at deep they name xhigh, the agents' own
+// default, and Verify keeps it on the strategic model too. At standard they run
+// at `high` like the rest: see the cost note at the top. The second looks
+// (seams, gap, adjudicate) keep their measured `high`.
+const READ = { effort: BOUNDED ? 'high' : 'xhigh' }
 // Set by the Lead when the pull request is merged: the ref holding upstream
 // master, which every surviving finding is read against before it is
 // published.
@@ -2379,8 +2382,8 @@ const advocated = await parallel(marginal.map((r) => () => decide(
    'is demonstrably wrong about the code, and cite the line that shows it. If the',
    'rejections hold up, say so -- that is the common and useful answer.',
   ].join('\n'),
-  // Effort xhigh on both profiles and either model, like the panel it checks: a
-  // Re-look runs only for a near-miss, where the panel can lose a real finding.
+  // Effort xhigh on both profiles and either model: a Re-look runs only for a
+  // near-miss, where the panel can lose a real finding, so it is rare.
   { label: 'relook:' + r.candidate.id, phase: 'Re-look', effort: 'xhigh',
     schema: ADVOCATE_SCHEMA, agentType: 'monero-verifier' },
 )))
