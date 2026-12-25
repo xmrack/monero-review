@@ -2407,11 +2407,10 @@ jobs:
             repo="$GITHUB_REPOSITORY"
             # A marker is the reviewer's own claim of live code or a
             # security fix: never published.
+            # No line about withheld findings, on any public report, so that none
+            # stands out as split.
             python3 -I "$RUNNER_TEMP"/harness-scripts/disclosure.py --strip review.md \
               > "$RUNNER_TEMP/private-state/body.md" || fail publish-failed
-            # On every public report, so that it marks none of them.
-            echo "<sub>CRITICAL and HIGH findings in code that is already live are reported privately. Public reports do not list or count them.</sub>" \
-              >> "$RUNNER_TEMP/private-state/body.md"
           fi
           parts "$RUNNER_TEMP/private-state/body.md" "$repo" || fail publish-failed
 
