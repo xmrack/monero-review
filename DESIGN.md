@@ -163,10 +163,9 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
   not `Review:`, so it neither counts as a review nor sends the pull request's
   next one private whole. It also keeps every passage that was cut.
 - A split report does not say it was split: that would point at its pull
-  request. Every public report carries the same line instead, that live
-  CRITICAL and HIGH findings are reported privately and not listed or counted.
-  The stamp's `privacy` and `funds` counts are cut from every issue for the
-  same reason.
+  request. No public report mentions withheld findings at all, so a split one
+  reads like any other. The stamp's `privacy` and `funds` counts are cut from
+  every issue for the same reason.
 - A report over GitHub's 65,536 characters continues in comments on its issue.
   `scripts/issue_parts.py` cuts it at a section, a finding or a paragraph and
   marks each part, and `prior_findings.py` and `private_findings.py` read the
