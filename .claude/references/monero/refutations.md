@@ -533,6 +533,17 @@ forces it, so a candidate that only restates the link is not new. A candidate
 is new if it sends the address to another zone, or puts real sync data back on
 an outbound Tor or I2P connection (`is_anonymous_outbound`).
 
+## A SAM bridge can already spin the inbound accept loop
+
+With `--i2p-sam`, a missing delay on the retry after a bad peer line gives the
+SAM bridge nothing new. The bridge can always drive the inbound accept loop
+without a delay: `client::handle_stream_accept_line` (`src/net/i2p_sam.cpp`)
+accepts any non-empty destination line without a space as a peer, and
+`control_socket::next_state` (case `state::stream_accept`, same file) then
+re-arms the accept at once through `connect_now()`. Re-read both functions on
+the head you are reviewing: a destination check or a delay on the accepted
+path reopens this.
+
 ---
 
 None of this means "do not report". It means the report must name the guard you

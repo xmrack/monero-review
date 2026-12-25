@@ -181,7 +181,6 @@ In a running daemon (each verified by its creation site):
 |---|---|
 | **10** P2P/epee ASIO workers, shared by **every** network zone (public, Tor, I2P zones are constructed on the public zone's `io_context`) | `node_server::run` (`src/p2p/net_node.inl`) — `int thrds_count = 10;` |
 | the peers-logger thread | `node_server::run` (`mPeersLoggerThread`) |
-| one transient thread **per DNS seed lookup** | `node_server::get_dns_seed_nodes` (`dns_threads`) |
 | **2** io threads **per RPC server** (a second, restricted server exists when `--rpc-restricted-bind-port` is set) | `src/daemon/rpc.h` — `m_server.run(2, false)`; servers built in `src/daemon/daemon.cpp` |
 | one ZMQ thread | `ZmqServer::run` (`src/rpc/zmq_server.cpp`) |
 | one Blockchain async thread, running `io_context::run` | `Blockchain::init` (`m_async_pool.create_thread`) |
@@ -190,6 +189,12 @@ In a running daemon (each verified by its creation site):
 | one thread per download | `download_async` (`src/common/download.cpp`) |
 | a stop watchdog | `t_daemon::run` (`src/daemon/daemon.cpp`) |
 | in interactive mode, the console thread plus the stdin reader | `t_command_server::start_handling` → `console_handlers_binder::start_handling`, `async_stdin_reader` (`contrib/epee/include/console_handler.h`) |
+
+There are no DNS seed-lookup threads: the node does not discover seeds over
+DNS (`git grep -n get_dns_seed_nodes -- src` finds nothing).
+`node_server::get_seed_nodes` (`src/p2p/net_node.inl`) returns
+`get_ip_seed_nodes` for the public zone and fixed address lists for Tor and
+I2P.
 
 The console thread calls `core_rpc_server` handlers **in-process** on the first
 (unrestricted) RPC server object (`t_rpc_command_executor::m_rpc_server`),

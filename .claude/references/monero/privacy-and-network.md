@@ -405,8 +405,11 @@ for public and private zones.
   outbound peers by `first_seen`.
 - **Filling.** `connections_maker` tries anchors, then white until
   `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
-  stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+  stripe is needed), then gray; seeds when white is empty or nothing connects.
+  Seeds are fixed lists only: `get_ip_seed_nodes` for the public zone, and the
+  Tor and I2P lists in `node_server::get_seed_nodes` (`src/p2p/net_node.inl`).
+  There is no DNS seed lookup (`git grep -n get_dns_seed_nodes -- src` finds
+  nothing).
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
