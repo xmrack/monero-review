@@ -633,8 +633,10 @@ order the code takes them (`add_host_fail` → `block_host`;
 - `get_random_index_with_fixed_probability` is deliberately **not uniform** —
   a cubic bias toward the most recently seen white peer.
 - `block_subnet` and `unblock_subnet` are asymmetric: unblock erases blocked
-  hosts inside the range and splits each stored subnet around it
-  (`subtract_ipv4_subnet`), keeping the remainder blocked.
+  hosts inside the range and splits each stored subnet around it, keeping the
+  remainder blocked. The helper is the template `subtract_subnet`, used for
+  both IPv4 and IPv6 subnets
+  (`git grep -n subtract_subnet -- src/p2p/net_node.inl`).
 - `--igd` / `--no-igd` are accepted and do nothing (a non-default `--igd`
   only logs a warning); UPnP was removed.
 - `i2p_address::store` writes port **1**, not 0, for compatibility.

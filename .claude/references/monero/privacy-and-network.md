@@ -405,8 +405,11 @@ for public and private zones.
   outbound peers by `first_seen`.
 - **Filling.** `connections_maker` tries anchors, then white until
   `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
-  stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+  stripe is needed), then gray; seeds (`node_server::get_seed_nodes` in
+  `src/p2p/net_node.inl`) when white is empty or nothing connects.
+  `get_seed_nodes(zone)` returns `get_ip_seed_nodes()` for the public zone and
+  hard-coded onion or I2P addresses for the Tor and I2P zones. There is no DNS
+  seed discovery (`git grep -n get_dns_seed_nodes -- src/p2p` finds nothing).
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
@@ -434,6 +437,14 @@ for public and private zones.
   (the filter in `node_server::handle_remote_peerlist`,
   `src/p2p/net_node.inl`). This runs for timed-sync responses from inbound
   peers too.
+- **Advertised peer ids are trusted.** `nodetool::sanitize_peerlist`
+  (`src/p2p/net_peerlist.cpp`) does not check an entry's `id`, and
+  `peerlist_manager::append_with_peer_gray` (`src/p2p/net_peerlist.h`)
+  overwrites the stored id of an existing gray address with the advertised
+  one. `node_server::is_peer_used` treats an entry whose id equals our own as
+  a connection to ourselves and skips it, and
+  `node_server::gray_peerlist_housekeeping` carries the advertised id into the
+  white list (both in `src/p2p/net_node.inl`).
 - **Bans.** `add_host_fail` adds a weighted score per host, not one per
   failure: callers pass 1, 5 or `P2P_IP_FAILS_BEFORE_BLOCK` (the bad-PoW
   drop; `grep -n 'add_host_fail\|drop_connection_with_score('

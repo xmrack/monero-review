@@ -540,7 +540,7 @@ signed hashes.
 
 ## 11. DNS and the other ways the node learns about the world
 
-`src/common/dns_utils.cpp`, `src/common/updates.cpp`, `node_server::get_dns_seed_nodes`,
+`src/common/dns_utils.cpp`, `src/common/updates.cpp`, `node_server::update_dns_blocklist`,
 `core::check_updates`, `core_rpc_server::on_get_public_nodes`
 
 - **Operator hostnames are always resolved.** `append_net_address`
@@ -548,11 +548,10 @@ signed hashes.
   `--add-priority-node`, `--add-exclusive-node` and `--seed-node` with the
   system resolver whatever `--proxy-allow-dns-leaks` says; only the automatic
   lookups below are gated.
-- **Seed nodes.** A fresh node looks up DNS seeds. Answers are thrown away
-  only when DNSSEC is available and fails to validate; an unsigned answer is
-  accepted. So a resolver or on-path attacker can supply the first peers of a
-  new node, which helps an eclipse attack. Seed lookups are skipped behind
-  `--proxy` unless `--proxy-allow-dns-leaks` is set.
+- **Seed nodes are not a DNS consumer.** The P2P seeds are hard-coded
+  addresses (`git grep -n get_dns_seed_nodes -- src/p2p` finds nothing).
+  Apart from the operator hostnames above, the P2P code's DNS consumer is
+  `node_server::update_dns_blocklist` (`src/p2p/net_node.inl`).
 - **TXT records** (`load_txt_records_from_dns`: DNSSEC-valid, at least two,
   majority agreement) feed update checks (`--check-updates`, default
   `notify`), DNS checkpoints and the DNS blocklist (`--enable-dns-blocklist`,
