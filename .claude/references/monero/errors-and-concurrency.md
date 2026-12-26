@@ -268,6 +268,14 @@ Other stated or structural rules:
   blockchain lock** — the reverse of the documented order. It is safe only
   because both its callers (`add_new_block`, `switch_to_alternative_blockchain`)
   are reached with the txpool lock already held; a new caller can break that.
+- **Code that holds `m_incoming_tx_lock`, the txpool lock or the blockchain
+  lock must not call `miner::start` or `miner::stop`.** `miner::stop` and
+  `miner::update_autodetection` hold the miner's `m_threads_lock` while they
+  wait for every worker to exit, and a worker (`miner::worker_thread`) may be
+  inside `core::handle_block_found`
+  (`src/cryptonote_core/cryptonote_core.cpp`), which takes all three.
+  `miner::start` also holds `m_threads_lock` while building a block template
+  (all `miner` functions in `src/cryptonote_basic/miner.cpp`).
 
 ## `epee::critical_section` is a *recursive* mutex
 
