@@ -123,9 +123,13 @@ attacker-exposed sequence in the daemon.
     (60); difficulty non-zero; `check_hash(proof_of_work, difficulty)`;
     `m_checkpoints.check_block`; `prevalidate_miner_transaction`;
     `ver_non_input_consensus` over the supplement; per tx, `tx_exists`, then
-    `m_tx_pool.take_tx` or the supplement, then `check_tx_inputs`;
+    `m_tx_pool.get_transaction_info` (which leaves the tx in the pool) or the
+    supplement, then `check_tx_inputs`;
     `validate_miner_transaction`. Only a `check_tx_inputs` failure calls
-    `add_block_as_invalid`; other failures leave the id uncached.
+    `add_block_as_invalid`; other failures leave the id uncached. Pool txs are
+    removed with `m_tx_pool.drop_tx` only after `m_db->add_block` (step 12)
+    succeeds. There is no `tx_memory_pool::take_tx`
+    (`git grep -n 'take_tx' -- src` finds nothing).
 12. **`BlockchainLMDB::add_block`** — `src/blockchain_db/lmdb/db_lmdb.cpp`,
     inside the still-open batch. Throws `BLOCK_EXISTS`, `BLOCK_PARENT_DNE`,
     `KEY_IMAGE_EXISTS` on conflict. It calls `BlockchainDB::add_block`
@@ -244,14 +248,23 @@ value); process → ZMQ subscribers and `--block-notify` (step 11, fired
     `on_transactions_relayed` records the original method, so the tx stays
     out of `relay_category::broadcasted`.
 13. **`tx_memory_pool::get_block_template_backlog`**, called from
-    `Blockchain::create_block_template`, which pops the last selected tx and
-    retries if `construct_miner_tx` fails. Walks
-    `m_txs_by_fee_and_receive_time`; key-image conflicts are found through the
+    `Blockchain::create_block_template` (overpick 0), which pops the last
+    selected tx and retries if `construct_miner_tx` fails. Two other callers
+    pass `DEFAULT_RPC_TX_BACKLOG_OVERPICK` and `include_sensitive` false:
+    `Blockchain::get_miner_data`, reached from the JSON-RPC method
+    `get_miner_data` (`core_rpc_server::on_getminerdata`; its
+    `MAP_JON_RPC_WE("get_miner_data", ...)` entry in
+    `src/rpc/core_rpc_server.h` has no `!m_restricted` condition, so restricted
+    RPC serves it too), and `Blockchain::send_miner_notifications`, which feeds
+    ZMQ `json-full-miner_data`. List the callers with
+    `git grep -n get_block_template_backlog -- src/cryptonote_core/blockchain.cpp`.
+    The function walks `m_txs_by_fee_and_receive_time`; key-image conflicts are found through the
     `m_spent_key_images` bimap, without parsing the tx; `is_transaction_ready_to_go`
     re-runs `check_tx_inputs` only. **A tx is skipped unless
     `meta.matches(category)`**, where `category` is `relay_category::legacy`
     (block, fluff or `none`), or `relay_category::broadcasted` (block or fluff)
-    when `include_sensitive` is false (restricted RPC `getblocktemplate`). A
+    when `include_sensitive` is false (restricted RPC `getblocktemplate`, and
+    the two miner-data callers above). A
     stem-phase transaction is mined only when `m_mine_stem_txes` is set, which
     `core::init` does only for `FAKECHAIN`; there is no command-line option.
 14. **`miner::worker_thread` → `core::handle_block_found`** → flow 1, step 10.
