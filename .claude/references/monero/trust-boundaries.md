@@ -561,6 +561,23 @@ signed hashes.
   behind `--proxy` without `--proxy-allow-dns-leaks` (`core::is_dns_allowed`),
   and refuses to download over an existing `path` (checked with
   `symlink_status`) whose SHA-256 differs from the announced hash.
+- **OpenAlias** (`addresses_from_url` in `dns_utils.cpp`) turns one resolver's
+  TXT answer into a payment address, with no majority check. It returns the
+  addresses whatever the DNSSEC status, and `address_from_txt_record` checks
+  only their length and base58 checksum, not the network or the keys. Every
+  caller takes the first address, but they treat DNSSEC differently:
+  - The wallet RPC handlers and the daemon's `start_mining` command
+    (`t_command_parser_executor::start_mining`) refuse any status except
+    `dnssec_status::valid`.
+  - simplewallet's `oa_prompter` shows the status and asks the user, who can
+    accept an unsigned or bogus answer.
+  - `WalletManagerImpl::resolveOpenAlias` returns the address and a
+    `dnssec_valid` flag. The flag does not tell bogus from unsigned, and
+    nothing there checks the network type.
+
+  List the callers with `git grep -n -w
+  'addresses_from_url\|get_account_address_from_str_or_url\|get_account_address_as_str_from_url'
+  -- src`.
 - **DNS checkpoints are fetched on mainnet without
   `--enforce-dns-checkpointing`.** The flag only adds the fetch at init.
   During sync `core::update_checkpoints` fetches hourly unless

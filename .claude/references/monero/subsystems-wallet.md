@@ -200,6 +200,14 @@ ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
   and passphrase with a chacha20 keystream) and then `decrypt_viewkey` to undo
   the view-key part; `wallet2::decrypt_keys` does the reverse. Both first call
   `verify_password_with_cached_key`. The names describe the spend key only.
+- **Only attended wallets encrypt their keys in memory.** `wallet2::setup_keys`
+  encrypts when `m_ask_password == AskPasswordToDecrypt && !m_unattended &&
+  !m_watch_only`. simplewallet passes `unattended` as `false`.
+  `monero-wallet-rpc` and `WalletImpl` (the API the GUI uses) pass `true`, so
+  their spend keys stay in plaintext. In an attended wallet, code that reads
+  the spend key without a `wallet_keys_unlocker` gets ciphertext and does not
+  fail. `setup_keys` calls `get_ringdb_key` before it encrypts for that reason:
+  the first call caches a key derived from the secret keys.
 - **simplewallet output can reach the log file.** `success_msg_writer` also
   writes to the `msgwriter` log category; `tools::unlogged_success_msg_writer`
   (`src/common/scoped_message_writer.h`) does not, and is used for multisig
@@ -268,8 +276,15 @@ ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
 (height, fees, hard forks): height and `get_info` are re-fetched after 30
 seconds, the fee estimate per height, and the version and hard-fork data only
 after `invalidate()`. `ringdb.cpp` is a separate
-LMDB store of previously used rings keyed by the chacha-encrypted key image, so re-spending an
-output reuses its ring. `ringdb::get_rings` does not stop at a missing key
+LMDB store of rings keyed by the chacha-encrypted key image, so re-spending an
+output reuses its ring. Three paths write it, and the last write wins:
+`wallet2::get_outs` (`set_rings`) before the user confirms, `wallet2::commit_tx`
+before relay, and `wallet2::process_outgoing` for each mined transaction that
+spends a wallet key image. `wallet2::detach_blockchain` removes nothing from it,
+so after a reorg moves an output's global index, its stored ring can lack the
+real output (`own_found` in `get_outs`). `get_outs` then only warns, adds the
+real output, and saves a ring that can be one member too large, which the next
+`get_outs` refuses. `ringdb::get_rings` does not stop at a missing key
 image: its `MDB_NOTFOUND` branch does `all_outs.emplace_back(); continue;`, so
 it returns true with one entry per key image (empty = not found) and throws on
 LMDB or decode errors. Callers treat empty as absent — `ringdb::get_ring` via
