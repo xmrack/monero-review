@@ -401,7 +401,8 @@ ends when the node stops advancing"). The false view is not corrected in place; 
 deleted.
 
 So a corruption that lives only in state at or above the fork height is
-transient, and the finding needs to say what damage is done before the detach
+transient (unless `scan_tx` wrote it; see the limits below), and the finding
+needs to say what damage is done before the detach
 lands -- a spent key image, a leaked address, funds moved. "The wallet believes
 something wrong for a while" is not by itself an impact.
 
@@ -426,12 +427,21 @@ case still rests on the resync above. And a throw inside
 `m_multisig_rescan_info` installed, because it is cleared only at the end of
 `wallet2::refresh`.
 
-Three limits:
+Four limits:
 
 - **Only at or above the fork height.** State the daemon influenced below the
   point the wallet detaches to is untouched, and so is anything already written
   outside `wallet2`'s own containers -- a key image published to the network,
   a file on disk, a txid revealed to the node.
+- **State that `scan_tx` writes is not tied to a block hash.**
+  `wallet2::scan_tx` stores the height the daemon claimed for the transaction
+  (`wallet2::get_tx_entries`, `wallet2::process_scan_txs`) and raises
+  `m_skip_to_height` past it. Refresh then records the honest hash for that
+  height without reading the block's transactions
+  (`wallet2::should_skip_block`). No hash ever differs in the comparison in
+  `wallet2::process_parsed_blocks`, so `handle_reorg` does not run and the
+  resync does not erase a false transfer. All of these are in
+  `src/wallet/wallet2.cpp`.
 - **It needs the wallet to actually resync against an honest daemon.** A wallet
   that keeps talking to the hostile node never reorgs and never detaches. If
   the finding's damage lands while still connected, this refutation does not
