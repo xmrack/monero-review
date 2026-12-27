@@ -320,13 +320,19 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   notification drops the peer.
 - **Zone routing.** `node_server::send_txs` sends anything received from a
   peer over the public zone. Local transactions go to an anonymity zone when
-  `--tx-proxy` (or `--i2p-sam` for I2P) is set. A `--tx-proxy` hostname is
-  resolved once at startup with local DNS (`net::socks::endpoint::get` with
-  `resolve_host`); `.onion` and `.i2p` names are refused there.
+  `--tx-proxy` (or `--i2p-sam` for I2P) is set. They never fall back to the
+  public zone: with no outgoing peer in an anonymity zone, `send_txs` returns
+  `zone::invalid` and sends nothing. `on_relay_tx` reports that failure;
+  `on_send_raw_tx` ignores it. A `--tx-proxy` hostname is resolved once at
+  startup with local DNS (`net::socks::endpoint::get` with `resolve_host`);
+  `.onion` and `.i2p` names are refused there.
 - **Noise.** With noise on, `send_noise` sends fixed `CRYPTONOTE_NOISE_BYTES`
   packets every `CRYPTONOTE_NOISE_MIN_DELAY` plus up to
   `CRYPTONOTE_NOISE_DELAY_RANGE` seconds on `CRYPTONOTE_NOISE_CHANNELS`
-  outbound links; real transactions are fragmented into those slots. Stem is
+  outbound links; real transactions are fragmented into those slots.
+  `notify::send_txs` calls `on_transactions_relayed` before it checks the size,
+  so a notification over `CRYPTONOTE_MAX_FRAGMENTS` noise packets is marked
+  relayed but never queued, and the call returns false. Stem is
   downgraded to `local` there; a `fluff_flush` comment says I2P and Tor stand
   in for Dandelion++'s Sybil protection.
 - **Visibility gates.** `matches_category(..., relay_category::legacy)` keeps
