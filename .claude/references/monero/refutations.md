@@ -426,8 +426,16 @@ case still rests on the resync above. And a throw inside
 `m_multisig_rescan_info` installed, because it is cleared only at the end of
 `wallet2::refresh`.
 
-Three limits:
+Four limits:
 
+- **Not for a `scan_tx` transfer above the wallet's hash chain.**
+  `wallet2::scan_tx` stores a transfer at the height the daemon claims
+  (`wallet2::get_tx_entries`), without a block hash for that height. If the
+  height is above the wallet's hash chain, a later sync
+  (`wallet2::fast_refresh`) finds no differing hash there, so `handle_reorg`
+  does not run and the transfer stays. The same applies to
+  `m_skip_to_height`, which `scan_tx` derives from that height and
+  `wallet2::should_skip_block` reads (all in `src/wallet/wallet2.cpp`).
 - **Only at or above the fork height.** State the daemon influenced below the
   point the wallet detaches to is untouched, and so is anything already written
   outside `wallet2`'s own containers -- a key image published to the network,

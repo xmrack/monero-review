@@ -110,6 +110,15 @@ Five things follow, and a diff can break each of them:
   don't exist, recreate them"). A path that recreates on absence is a path
   an attacker can force by deleting.
 
+**The scan state is split across those files.** `m_skip_to_height` is stored in
+the keys-file JSON (read back in `wallet2::load_keys_buf`), while transfers and
+`background_sync_data_t` are stored in the cache
+(`wallet2::store_background_cache` for the background one). `wallet2::scan_tx`
+and `wallet2::handle_reorg` change `m_skip_to_height` only in memory, so the
+keys file, the background keys file and the cache can disagree after a reload.
+All of these are in `src/wallet/wallet2.cpp`; list the uses with
+`git grep -n skip_to_height src/wallet`.
+
 **Refresh** is traced step by step in `flows.md` §3. The load-bearing summary:
 the wallet recomputes every block id from the blob and chains `prev_id`, but
 **there is no proof-of-work check anywhere in the wallet** — chaining proves
