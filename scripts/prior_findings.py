@@ -10,7 +10,9 @@ A later review settles a MEDIUM or LOW finding when its `## Earlier findings`
 lists it as Fixed, Does not hold, Refuted now or Still holds (that review
 published it again). Those statuses are report text, so a CRITICAL or HIGH
 finding is never settled by them: it is read again until its issue is
-closed. Issues are never closed automatically, so the same finding can appear
+closed. A MEDIUM or LOW one marked as not introduced by the pull request is
+left out too: a review no longer reports those, so nothing reads them again.
+Issues are never closed automatically, so the same finding can appear
 in several; it is taken once, from the newest.
 
 Usage: prior_findings.py <review-repo> <pr-number> <head-sha12>
@@ -46,6 +48,8 @@ SETTLED = ("Still holds", "Fixed", "Does not hold", "Refuted now")
 # A guard on fan-out; the most measured on one pull request was 26.
 MAX_FINDINGS = 60
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[ \t]*$|\Z)", re.M | re.S)
+# On the locator line, as render_report.py writes it.
+OLDER = re.compile(r"^`[^`\n]+` · .* · not introduced by this pull request[ \t]*$", re.M)
 EARLIER = re.compile(
     r"^- \*\*(Still holds|Fixed|Does not hold|Refuted now|Not settled)\*\*"
     r" · `#(\d+)` · (.*?) \(was [A-Z]+\)", re.M)
@@ -108,7 +112,7 @@ def select(issues, owner, pr, head):
             if k in seen:
                 continue
             if sev not in ("CRITICAL", "HIGH") and (
-                    k in dropped or (issue["number"], k) in settled):
+                    k in dropped or (issue["number"], k) in settled or OLDER.search(text)):
                 dropped.add(k)
                 continue
             seen.add(k)

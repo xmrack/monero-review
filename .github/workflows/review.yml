@@ -1776,6 +1776,10 @@ jobs:
           # master`. Absent on older stamps and on open pull requests.
           fixed=$(num fixedOnMaster)
           fixed=${fixed:-0}
+          # Confirmed findings below HIGH that are older than the pull request. The
+          # report leaves them out. Absent on older stamps.
+          older=$(num preExisting)
+          older=${older:-0}
           # Each such entry is a confirmed finding the report does not count
           # as live, on the word of one reader. So the section must hold
           # exactly that many entries, every commit an entry cites as the fix
@@ -1897,14 +1901,15 @@ jobs:
           elif [ "$prior_n" -gt 0 ] && { [ "${prior:-}" != "$prior_n" ] || [ -n "$prior_missing" ]; }; then
             state=unverified
             note="**NOT VERIFIED**: $prior_n earlier finding(s) were handed to this run, but the report's Earlier findings section does not account for them (stamp prior=${prior:-absent}; missing:${prior_missing:- none})."
-          elif [ -n "$pub" ] && [ -n "$merg" ] && [ "$(( pub + fixed + merg ))" -ne "$conf" ]; then
+          elif [ -n "$pub" ] && [ -n "$merg" ] && [ "$(( pub + fixed + merg + older ))" -ne "$conf" ]; then
             # Every confirmed candidate gets an entry under Findings or Fixed
-            # on master, or is folded into another one's. A
+            # on master, is folded into another one's, or is counted as older
+            # than the pull request. A
             # stamp failing this has either lost a confirmed finding between
             # the panel and the report -- the one thing the merge stage must
             # never do -- or was not taken from a real result.
             state=unverified
-            note="**NOT VERIFIED**: the coverage stamp does not add up ($pub published + $fixed fixed on master + $merg merged is not $conf confirmed), so either a confirmed finding went missing between the panel and the report, or the numbers were not taken from a real pipeline result."
+            note="**NOT VERIFIED**: the coverage stamp does not add up ($pub published + $fixed fixed on master + $merg merged + $older older than the pull request is not $conf confirmed), so either a confirmed finding went missing between the panel and the report, or the numbers were not taken from a real pipeline result."
           elif [ "$fixed" != "0" ] && [ "${PR_STATE:-}" != "merged" ]; then
             state=unverified
             note="**NOT VERIFIED**: the report moves $fixed finding(s) to Fixed on master, but the pull request is ${PR_STATE:-in an unknown state}, not merged, so nothing was rechecked on master."
@@ -1942,7 +1947,7 @@ jobs:
             # verifiers work.
             if [ "$cands" -eq 0 ]; then
               note="the $TIER pipeline ran ($covered) and proposed no candidates, so no panel was needed. Coverage and Checked-and-clear below are what this result rests on."
-            elif [ -z "$sevs" ] && [ "$fixed" = "0" ]; then
+            elif [ -z "$sevs" ] && [ "$fixed" = "0" ] && [ "$older" = "0" ]; then
               note="the $TIER pipeline ran ($covered). Its panel decided $(( conf + refut )) of $cands candidate(s) and confirmed none: the report records $refut refuted. Each candidate is put to $angles verifiers on separate angles and the votes are counted in code rather than argued in prose."
             else
               note="verified by the $TIER pipeline's own panel, which decided $(( conf + refut )) of $cands candidate(s): $conf confirmed, $refut refuted. Each faced $angles verifiers on separate angles; the votes are counted in code rather than argued in prose, and severity is lowered to what the agreeing verifiers rated. The report states the vote per finding instead of a confidence word. Coverage: $covered. The report's own Coverage and Refuted sections say what was examined and what died."
@@ -1961,6 +1966,9 @@ jobs:
             fi
             if [ "$fixed" != "0" ]; then
               note="$note $fixed confirmed finding(s) no longer hold on upstream master and are listed under Fixed on master."
+            fi
+            if [ "$older" != "0" ]; then
+              note="$note $older confirmed finding(s) below HIGH are older than the pull request, so the report leaves them out."
             fi
             # `if`, not `&&`: a false && chain as the last statement of this
             # block returns 1 and `set -e` takes the whole step down.

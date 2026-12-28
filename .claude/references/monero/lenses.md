@@ -372,7 +372,7 @@ trusted, a safety check that needs a flag.
 ## Parallel implementations
 
 Monero does many things in two or three places. A guard added to one copy is
-not a guard on the others, and the copy nobody touched is often the finding.
+not a guard on the others, and a fix often misses one of them.
 For each defect and each guard the diff adds, check the siblings:
 
 - **Transactions into the pool:** P2P relay (`handle_notify_new_transactions`),
