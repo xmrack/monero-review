@@ -34,6 +34,10 @@ Run locally, leaves the result in `reviews/`:
 | `DEEP=1 ./review-local.sh` | deep, locally |
 | `TESTS=1 ./review-local.sh` | also build the head with ASan+UBSan and run its unit tests offline (needs docker; `TESTS=core` adds the consensus suite) |
 
+A review reports what the pull request did. A confirmed weakness older than it is
+left out below HIGH, and filed privately at CRITICAL and HIGH. The threshold is
+`REPORTED_WHEN_OLD` in `.claude/workflows/monero-deep-scan.js`.
+
 When the PR is merged, every confirmed finding is also read against upstream
 master and the branch it merged into. Ones a later commit fixed on both move to
 a `## Fixed on master` section and the issue gets a `fixed-on-master` label.

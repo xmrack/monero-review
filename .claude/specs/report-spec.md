@@ -9,6 +9,12 @@ This spec gives the structure; that file gives the prose. A report that
 follows this spec in 1,800 words (standard) or 3,000 words (deep) of hedged
 passive voice has failed. A deep review buys more agents, not more words.
 
+**The report is about this pull request.** The workflow leaves out every
+confirmed finding below HIGH that is older than the change, and returns only how
+many there were, for the stamp. Never say in any field that some were left out,
+how many, or what they were, and add no old weakness of your own. A returned
+`pre-existing` finding is a CRITICAL or HIGH in live code: publish it.
+
 Everything below follows the reader's three questions (is something wrong,
 where is it, what do I change). Evidence comes after the answer, never before
 it. The reader will check your citations; write as though they will.
@@ -48,7 +54,7 @@ return `{"status": "waiting"}`: the report stands.
 | field | what it holds | in `review.md` |
 | --- | --- | --- |
 | `prTitle` | the pull request's title | `# Security review of <prTitle>` |
-| `result` | the count and, after a `·`, what it reaches, in at most 10 words. With no findings, `No findings · nothing in the diff reaches a trust boundary`. When any finding is not this change's, say so: `2 findings: 1 MEDIUM, 1 LOW · 1 introduced here, 1 pre-existing · a peer can stall block sync`. With `fixedOnMaster` entries, add the count: `1 finding: 1 LOW · 2 fixed on master since · ...`. For staged code, neither this nor `summary` explains a clean result by the missing caller: name what was checked instead | `**Result:**` |
+| `result` | the count and, after a `·`, what it reaches, in at most 10 words. With no findings, `No findings · nothing in the diff reaches a trust boundary`. When any finding is not this change's, say so: `2 findings: 1 HIGH, 1 LOW · 1 introduced here, 1 pre-existing · a peer can stall block sync`. With `fixedOnMaster` entries, add the count: `1 finding: 1 LOW · 2 fixed on master since · ...`. For staged code, neither this nor `summary` explains a clean result by the missing caller: name what was checked instead | `**Result:**` |
 | `change` | `<N> files, +<A>/-<B> · <subsystems touched>` | `**Change:**` |
 | `head` | `` `<sha12>` · opened by <the `Opened by:` login from PR_CONTEXT.md> `` | `**Head:**` |
 | `summary` | at most 3 sentences and 75 words, no sentence over 25 words: what the change does, in your own words, and the one thing a maintainer needs before deciding whether to read on | `## Summary` |
@@ -90,7 +96,9 @@ to a `pre-existing` finding's. With more than one site, give
 - `onMaster`: only when the finding carries `onMaster`. One sentence: each site's `location` on upstream master from `onMaster.sites`, and whether it still holds there.
 
 **An earlier finding.** `status`, exactly one of `Fixed` (the line that now
-stops it), `Still holds` (published as F<n>), `Does not hold` (the line that
+stops it), `Still holds` (published as F<n>; or, for one the run returned as
+`older-than-this-change`, only that its code is not this pull request's and so
+it is not listed as a finding), `Does not hold` (the line that
 shows it), `Refuted now` (the deciding line), or `Not settled` (unverified,
 cannot tell, not read, or holds but not re-proposed; also named under Not
 covered); `issue`, the earlier issue's number; `title` and `was`, the earlier
@@ -194,8 +202,8 @@ vulnerable code is, not how old it is:
 - *newly reachable*: the code sits outside the change and is untouched; say
   what now reaches it;
 - *pre-existing*: the code sits outside the change altogether; say where it
-  lives and what `origin/base` reads there. Still a finding, but never write
-  it as though the author caused it.
+  lives and what `origin/base` reads there. Returned only at CRITICAL or HIGH.
+  Never write it as though the author caused it.
 
 **Nothing else gets a block.** There is no field for a panel, notes or a
 discussion. An exception the reader must know about (a severity the panel
@@ -248,7 +256,8 @@ Quote `says` exactly; `shownBy` is required. Never in an entry: a style note
 restatement of the code. **Five entries at most, one per claim**: the same
 sentence quoted twice, or one mistake at three lines, is one entry. A sentence
 of the description that merely describes an earlier head is not a
-discrepancy. Choose the five
+discrepancy, and neither is an old comment that was already wrong on
+`origin/base`. Choose the five
 whose believers would write the worst code, and say in `notCovered` how many
 you left out.
 
@@ -327,6 +336,7 @@ from the returned `coverage` object, never a number you reasoned your way to.
 | `published` | `coverage.published`: the `findings` array's length |
 | `fixedOnMaster` | `coverage.fixedOnMaster`: the `fixedOnMaster` entries, which a merged pull request's recheck moved out of `findings`. `0` when there was no recheck |
 | `merged` | `coverage.merged`: confirmed proposals folded into another entry |
+| `preExisting` | `coverage.preExisting`: confirmed entries left out because they are older than the change and below HIGH |
 | `refuted` | the returned `refuted` array's length |
 | `unverified` | `coverage.candidatesUnverified` |
 | `unaccounted` | `coverage.unaccounted.length` |
@@ -346,8 +356,8 @@ only when it failed outright or came back `notFinished`, distinguished by
 `kind: "cell"` failures that still came back unusable after a retry.
 
 `confirmed + refuted + unverified` must equal `candidates`, and
-`published + fixedOnMaster + merged` must equal `confirmed`. The harness
-checks both; a stamp that fails either is treated as fabricated and the report
+`published + fixedOnMaster + merged + preExisting` must equal `confirmed`. The
+harness checks both; a stamp that fails either is treated as fabricated and the report
 is not published. If your numbers do not add up, you took them from the wrong
 place. Go back to `coverage` rather than adjusting one to fit.
 

@@ -67,8 +67,8 @@ REPORT = {
     "disclosure": "live-code",
     "workflowUpdates": [{"file": ".claude/references/monero/epee.md", "says": "missing",
                          "correction": "epee bounds strings", "evidence": "epee::serialization::load"}],
-    "stamp": {"profile": "standard", "units": 2, "cells": 4, "failedCells": 0, "angles": 2, "candidates": 6,
-              "confirmed": 5, "published": 3, "fixedOnMaster": 1, "merged": 1, "refuted": 1, "unverified": 0,
+    "stamp": {"profile": "standard", "units": 2, "cells": 4, "failedCells": 0, "angles": 2, "candidates": 7,
+              "confirmed": 6, "published": 3, "fixedOnMaster": 1, "merged": 1, "preExisting": 1, "refuted": 1, "unverified": 0,
               "unaccounted": 0, "deferred": 0, "drift": 1, "driftPublished": 1, "comments": 1, "prior": 3,
               "privacy": 0, "funds": 0},
 }
@@ -284,8 +284,8 @@ def main():
         assert got["earlier_issues"] == ["1201", "1202", "1203"]
         assert len(got["stamps"]) == 1 and got["stamp_last"]
         assert got["stamps"][0] == (
-            "<!-- deep-scan profile=standard units=2 cells=4 failedCells=0 angles=2 candidates=6 confirmed=5 "
-            "published=3 fixedOnMaster=1 merged=1 refuted=1 unverified=0 unaccounted=0 deferred=0 drift=1 "
+            "<!-- deep-scan profile=standard units=2 cells=4 failedCells=0 angles=2 candidates=7 confirmed=6 "
+            "published=3 fixedOnMaster=1 merged=1 preExisting=1 refuted=1 unverified=0 unaccounted=0 deferred=0 drift=1 "
             "driftPublished=1 comments=1 prior=3 privacy=0 funds=0 -->"), got["stamps"]
         assert got["came_from"] == ["Introduced by this change", "Pre-existing", "Newly reachable"], got["came_from"]
         assert got["comments"][0] == (3, 3, 3, 3) and not got["raw"], got["comments"]
@@ -521,6 +521,7 @@ def main():
             failures += 1
             print("the log was read in the locale's encoding")
         failures += earlier_reviews(tmp)
+        failures += handed_over()
     print("ok" if not failures else f"{failures} failure(s)")
     return 1 if failures else 0
 
@@ -592,6 +593,20 @@ def earlier_reviews(tmp):
         failures += 1
         print("recount missed the line below a private header")
     return failures
+
+
+def handed_over():
+    """An older MEDIUM or LOW finding is not read again by the next review. An
+    older HIGH is, and so is every finding that is the pull request's own."""
+    r = copy.deepcopy(REPORT)
+    r["findings"].append(dict(r["findings"][1], id="F4", severity="HIGH", title="An older HIGH"))
+    issue = {"number": 9, "title": "Review: monero-project/monero#77 @ 0123456789ab", "user": {"login": "owner"},
+             "body": render_report.render(r)}
+    got = {f["title"] for f in prior_findings.select([issue], "owner", "77", "ffffffffffff")}
+    want = {f["title"] for f in r["findings"] if f["id"] != "F2"}
+    if got != want:
+        print(f"handed to the next review: {sorted(got)}, not {sorted(want)}")
+    return int(got != want)
 
 
 def _updates_ok(updates):

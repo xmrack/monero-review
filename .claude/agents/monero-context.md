@@ -111,16 +111,23 @@ every wire-facing serializer is macro-generated), `flows.md`,
 
 ## Rules every agent here applies the same way
 
-**Provenance is a label, never a filter.** A real vulnerability is reported
-whoever wrote it. The label answers where the vulnerable code sits, not how
-old it is: does the cited line appear as a `+` in `git diff
+**The review is of this change.** Report what it did: code it adds or
+modifies, a guard it deletes or weakens, a hole in a check it adds, old code it
+exposes to a new input. The workflow leaves an older weakness out of the report
+unless it is CRITICAL or HIGH, so propose or hand on an older one only when you
+would rate it that high. When you cannot tell whether the change is involved,
+propose it: the panel settles that against `origin/base`.
+
+**Provenance is never a reason to reject.** Whether a defect is real and whose
+it is are separate questions. The label answers where the vulnerable code sits,
+not how old it is: does the cited line appear as a `+` in `git diff
 origin/base...HEAD`?
 
 - `introduced`: inside the PR's changes -- a line it adds or modifies, or a
   guard it deleted. A hole in a check the diff adds belongs here, however old
   the exposure behind it.
-- `newly-reachable`: outside the changes, and the diff exposes it to an
-  untrusted input it did not see before.
+- `newly-reachable`: outside the changes, and a line the diff changes exposes
+  it to an untrusted input it did not see before. Name that line.
 - `pre-existing`: outside the changes, and the diff neither wrote it nor made
   it reachable.
 
