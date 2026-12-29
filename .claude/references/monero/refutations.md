@@ -193,6 +193,17 @@ rather than racy, which is a different (often stronger, sometimes weaker) claim
 than the one the first pass made. Name the lock, or name the two call sites that
 run concurrently.
 
+For an LMDB reader racing block import, the window is narrower than it looks.
+Block import and reorgs commit as one batch write transaction
+(`Blockchain::prepare_handle_incoming_blocks` calls `m_db->batch_start`,
+`Blockchain::cleanup_handle_incoming_blocks` calls `m_db->batch_stop`, and
+`BlockchainLMDB::pop_block` reuses the open batch txn;
+`git grep -n 'batch_commit' src` for the other commit points), so a reader sees the old
+chain or the new one, never a half-popped chain. A height drop a reader can
+observe needs `pop_blocks`, a checkpoint rollback, or a reorg onto a chain
+with fewer blocks but more work. A race between a reader and an ordinary
+reorg is limited to those two consistent chain states.
+
 ## The divergent path does not ship
 
 For code with multiple implementations of the same computation — interpreter
