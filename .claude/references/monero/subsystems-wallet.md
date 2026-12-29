@@ -444,9 +444,14 @@ returns a heap pointer the API gives no disposal method for. `use_ssl` is
 forwarded and then never read.
 
 **`checkBackgroundSync()`** guards every call site found by
-`grep -n 'checkBackgroundSync(' src/wallet/api/wallet.cpp` — every operation that needs
+`grep -n 'checkBackgroundSync(' src/wallet/api/wallet.cpp` — operations that need
 spend keys or would corrupt the background cache. A new spend-adjacent method
-needs it.
+needs it. **`WalletImpl::store` is an exception**: it calls
+`wallet2::store_to` directly, with no `checkBackgroundSync` call, yet a save
+to a new path rewrites the keys file from the in-memory account, which has no
+spend key during background sync. `wallet2::store_to` in
+`src/wallet/wallet2.cpp` rejects a different path only for
+`m_is_background_wallet`, not for `m_background_syncing`.
 
 ---
 
