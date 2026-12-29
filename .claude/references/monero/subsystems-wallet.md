@@ -54,8 +54,13 @@ chacha20 key; the cache file is monero binary serialization under
 `derive_cache_key(keys_key, config::HASH_KEY_WALLET_CACHE)` — deliberately not
 the same key. Both are written to a temporary file and moved into place with
 `tools::replace_file` (`store_keys_file_data`; `store_to` when saving to the
-current file), so saving to the current file is atomic. Saving to a new path
-is not: `store_to` writes the cache straight to the target and removes the old
+current file), so each file is replaced atomically — but the pair is not.
+`wallet2::change_password` calls `store_to(..., true)`, and in `store_to` the
+`if (!same_file || force_rewrite_keys)` block calls `store_keys` before the
+cache is written to the `.new` file and renamed; if the cache write fails, the
+keys file is under the new password while the cache stays under the old cache
+key (`src/wallet/wallet2.cpp`, `wallet2::store_to`). Saving to a new path
+is not atomic even per file: `store_to` writes the cache straight to the target and removes the old
 keys file before the cache is written. **Neither is authenticated**: chacha20
 with a random IV and no MAC; on parse failure the load paths fall back
 through legacy schemes (chacha8, and for the cache a key derived directly from
