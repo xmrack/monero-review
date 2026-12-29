@@ -113,10 +113,9 @@ every wire-facing serializer is macro-generated), `flows.md`,
 
 **The review is of this change.** Report what it did: code it adds or
 modifies, a guard it deletes or weakens, a hole in a check it adds, old code it
-exposes to a new input. The workflow leaves an older weakness out of the report
-unless it is CRITICAL or HIGH, so propose or hand on an older one only when you
-would rate it that high. When you cannot tell whether the change is involved,
-propose it: the panel settles that against `origin/base`.
+exposes to a new input. An older weakness you come across on the way is still
+reported, at any severity, labelled `pre-existing` and listed after the change's
+own. Do not go looking for one.
 
 **Provenance is never a reason to reject.** Whether a defect is real and whose
 it is are separate questions. The label answers where the vulnerable code sits,

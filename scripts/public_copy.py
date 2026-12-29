@@ -198,7 +198,7 @@ def build(report, state):
     s["merged"] = max(0, s["merged"] - folded)
     s["published"] = len(r["findings"])
     s["fixedOnMaster"] = len(r["fixedOnMaster"])
-    s["confirmed"] = s["published"] + s["fixedOnMaster"] + s["merged"] + s["preExisting"]
+    s["confirmed"] = s["published"] + s["fixedOnMaster"] + s["merged"]
     s["refuted"] = max(0, s["refuted"] - lost["refuted"])
     s["candidates"] = s["confirmed"] + s["refuted"] + s["unverified"]
     s["prior"] = len(r["earlier"])

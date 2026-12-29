@@ -74,8 +74,7 @@ const FUNDS_TEXT = /\bunsound|\bsoundness\b|\binflat(?:e|es|ed|ion)\b|\bcounterf
 const CONSEQUENCES = ['funds-or-inflation', 'chain-split', 'remote-crash', 'privacy-loss',
   'resource-exhaustion', 'wrong-state', 'local-only', 'none']
 const CONFIDENCES = ['high', 'medium', 'low']              // most confident first
-// How a finding relates to the change under review. The panel settles it, and
-// it decides what is published: see REPORTED_WHEN_OLD below.
+// How a finding relates to the change under review. REPORTED, NEVER A FILTER.
 //
 // The question is WHERE THE VULNERABLE CODE IS, not how old it is. A line this
 // pull request adds is the pull request's, whatever was true of the file last
@@ -90,26 +89,16 @@ const CONFIDENCES = ['high', 'medium', 'low']              // most confident fir
 //                    request is what exposes it.
 //   pre-existing     the vulnerable code is outside this pull request's
 //                    changes, and the pull request neither wrote it nor made
-//                    it reachable.
+//                    it reachable. THIS is the one the report marks and the
+//                    issue is labelled for.
 const PROVENANCES = ['introduced', 'newly-reachable', 'pre-existing']
-// A review is about its pull request, so a confirmed `pre-existing` finding is
-// left out of the report unless it is at least this severe. At CRITICAL and
-// HIGH it is a live bug, which the harness files privately and keeps out of
-// the public report.
-//
-// Applied after the panel and the merge, never to a proposer's label. On PR
-// 11196 a finding was dropped as older than the change when the line was one
-// the pull request adds, so nothing is dropped on one reader's word.
-// The prompts below, monero-context.md, monero-researcher.md, the two specs and
-// both job files say HIGH in words: change them with it.
-const REPORTED_WHEN_OLD = 'HIGH'
 // The full panel. `standard` runs a subset -- see ANGLES, resolved once the
 // profile is known.
 //
 // GUARD replaced INTRODUCED here. The old angle asked "did this diff cause
-// it" and voted no when the answer was no, which refuted real defects.
-// Whether a defect is real and whose it is are separate questions, so every
-// verifier now reports the provenance beside its vote. What the third
+// it" and voted no when the answer was no, which threw away real
+// vulnerabilities the run had already traced; provenance is now recorded on
+// the finding instead and every verifier reports what it read. What the third
 // angle does now is attack the leg that was least covered: whether anything
 // in between actually stops it.
 const ALL_ANGLES = ['REACHABILITY', 'IMPACT', 'GUARD']
@@ -244,9 +233,28 @@ const CANDIDATES_SCHEMA = {
             'semi-trusted one), or the line it prints when the function or the graph is missing. A missing ' +
             'path proves nothing: never drop or lower a candidate because of it.' },
           missingGuard: { type: 'string' },
-          // How this weakness relates to the change: where the vulnerable code
-          // IS, not how old it is. It decides whether the finding is reported,
-          // so the panel checks it.
+          // How this weakness relates to the change, which is an ATTRIBUTE OF
+          // THE FINDING AND NOT A TEST IT HAS TO PASS. A real vulnerability in
+          // code this change touches or reaches is worth a maintainer's time
+          // whoever wrote it and whenever it landed.
+          //
+          // MEASURED, and the reason this stopped being a filter: on PR 11196
+          // the fleet read `is_request_allowed` returning true with neither
+          // `Origin` nor `Sec-Fetch-Site`, cited the exact line, and filed
+          // nothing, reasoning that the exposure behind it predated the diff.
+          // An earlier pipeline with no such filter published the same code as
+          // a LOW with the chain traced to `/stop_daemon` executing on a
+          // default daemon. The filter did not make the report more accurate;
+          // it made it silent about a live vulnerability the run had already
+          // found -- and the reasoning was false as well, because that
+          // `return true` is a line the pull request adds. Both mistakes are
+          // fixed here: the filter is gone, and the label below asks where the
+          // code IS rather than how old it is.
+          //
+          // It is still reported, because it changes what the maintainer does
+          // with it: block this pull request, or file the older one. Getting
+          // that wrong in the other direction blames an author for a hole they
+          // did not dig.
           provenance: { type: 'string', enum: PROVENANCES },
           relationToDiff: { type: 'string' },
           // Required, because "how do I fix it" is one of the three questions
@@ -711,9 +719,10 @@ const MUST_READ = (p) => CONSENSUS_TEST.test(p) || (!TEST_OR_DOC.test(p) && (SOU
 // an accident to fix.
 //
 // GUARD is here in place of the old INTRODUCED angle, which asked whether the
-// diff caused the weakness and voted no when it had not. That is not a reason
-// a defect is not real, so provenance became a label every verifier reports
-// and the slot went to the leg nothing else was attacking.
+// diff caused the weakness and voted no when it had not. That killed real
+// vulnerabilities the run had already traced -- see PROVENANCES above for the
+// measured case -- so provenance became a label every verifier reports and
+// the slot went to the leg nothing else was attacking.
 const ANGLES = BOUNDED ? ['REACHABILITY', 'GUARD'] : ALL_ANGLES
 const anglesFor = (c) => ANGLES.map((a) => (a === 'REACHABILITY' && SPECIALIST[c.category]) || a)
 // What each angle digs at, carried in the dispatch so the verifier does not
@@ -1248,21 +1257,16 @@ const researchCell = (cell) => agent(
    'THE REVIEW IS OF THIS CHANGE, so spend your reading on what it did: the code',
    'it adds or modifies, the guards it deletes or weakens, the holes in the checks',
    'it adds, and the old code it exposes to an input that never reached it before.',
-   'Read every "-" line for a guard the change deleted; that is still the best',
-   'hunting ground.',
-   'DO NOT PROPOSE AN OLDER WEAKNESS you would rate MEDIUM or LOW: one that reads',
-   'the same on origin/base, in code this change neither wrote nor exposes. The',
-   'report leaves it out, so do not hand it on in notFinished either. The one',
-   'exception is an older weakness you would rate CRITICAL or HIGH and met while',
-   'tracing this change: propose it as pre-existing, because it is a live bug.',
-   'WHEN YOU CANNOT TELL whether this change is involved, propose it and say why in',
-   'relationToDiff. The panel reads origin/base and settles it, and leaving out',
-   'something this change did is the worse mistake.',
+   'Settle all of that first. Read every "-" line for a guard the change deleted;',
+   'that is still the best hunting ground.',
+   'AN OLDER WEAKNESS YOU COME ACROSS on the way still counts, at any severity:',
+   'propose it, labelled pre-existing. Do not go looking for one, and do not go on',
+   'to its siblings when you find one.',
    'WHEN THE CHANGE CLAIMS A FIX and a path the claim covers still does it, the fix',
-   'is incomplete. That is about this change even where the path is untouched: put',
-   'it in commentDiscrepancy, with the claim quoted from the title, description,',
+   'is incomplete, and that is about this change even where the path is untouched.',
+   'Put it in commentDiscrepancy, with the claim quoted from the title, description,',
    'commit message or comment, and the input that still gets through in shownBy.',
-   'If what is left would rate CRITICAL or HIGH, propose it as a candidate too.',
+   'Propose what is left as a candidate as well.',
    '',
    'Every candidate carries a provenance. Read git show origin/base:<path>, set it',
    'to what you find, and name the line in relationToDiff. The question is WHERE',
@@ -1280,8 +1284,7 @@ const researchCell = (cell) => agent(
    'change restores released behaviour: keep the label and say so in relationToDiff.',
    'Get that label right in both directions. Calling an old hole `introduced`',
    'blames an author for something they did not do, and the panel will correct',
-   'you. Calling a new one `pre-existing` takes the thing the review is for out of',
-   'the report.',
+   'you. Calling a new one `pre-existing` buries the thing the review is for.',
    '',
    'Your unit, and the paths you walk out of it while tracing this change, are the',
    'scope. Going looking for weaknesses in code this change neither touches nor',
@@ -1423,8 +1426,7 @@ const priorRead = await parallel(priorBatches.map((batch, bi) => () => agent(
    '  holds          the defect is still there. ALSO propose it as a candidate',
    '                 with every field and priorId set to the id, cited at the',
    '                 line where it is now, so the panel can check it. Its',
-   '                 provenance is about this head. Propose it even when that',
-   '                 is pre-existing: the workflow decides what is reported.',
+   '                 provenance is about this head.',
    '  fixed          the code changed so it no longer holds; evidence names the',
    '                 line at this head that stops it.',
    '  does-not-hold  it never held; evidence names the line that shows why.',
@@ -1678,9 +1680,8 @@ const seamThunk = () => agent(
      'invariant one unit establishes and another assumes, a lifetime or lock owned',
      'in one and relied on in another.',
      '',
-     'Look for what THIS CHANGE did. An older weakness it neither wrote nor exposes',
-     'is left out of the report unless it is CRITICAL or HIGH, so do not propose or',
-     'hand on one you would rate lower. When you cannot tell, propose it.',
+     'Look for what THIS CHANGE did. An older weakness you come across still counts,',
+     'labelled pre-existing, but do not go looking for one.',
      '',
      'Do not re-report anything already found -- these are known:',
      knownSoFar(),
@@ -1718,9 +1719,8 @@ const gapThunk = (u) => () => agent(
    'Look at what it would have skipped. Read the hunks nobody had a reason to',
    'open, the "-" lines for deleted guards, and any class of defect this unit',
    'plainly has that is not in the list above.',
-   'Look for what THIS CHANGE did. An older weakness it neither wrote nor exposes',
-   'is left out of the report unless it is CRITICAL or HIGH, so do not propose or',
-   'hand on one you would rate lower. When you cannot tell, propose it.',
+   'Look for what THIS CHANGE did. An older weakness you come across still counts,',
+   'labelled pre-existing, but do not go looking for one.',
    'Returning nothing is the expected outcome when the first pass was thorough.',
   ].join('\n'),
   // effort `high`, not the agent's default xhigh. MEASURED on the first real
@@ -1807,9 +1807,8 @@ if (deferred.length) {
      'A claim like this is usually killed by the very next statement, and the',
      'point of this pass is that somebody checks rather than assuming.',
      '',
-     'File it as a candidate if all three legs hold, whatever its provenance: the',
-     'workflow leaves out the ones that are not this change\'s. If it does not',
-     'hold, return no candidates and say why in notFinished, naming the line that settles it',
+     'File it as a candidate if all three legs hold. If it does not hold, return',
+     'no candidates and say why in notFinished, naming the line that settles it',
      '-- that sentence is what gets published in its place.',
      '',
      'Already found, do not re-report these:',
@@ -2060,9 +2059,8 @@ const provenanceTally = () => {
 // that still holds, what the panel made of its re-proposal. Filled in once
 // finding ids exist; `priorAccount(null)` is the no-candidate case.
 let panelResults = []
-let leftOut = new Set()       // candidate ids whose finding is older than this change
 // Report order: like statuses together, as `## Earlier findings` lists them.
-const PRIOR_ORDER = ['still-holds', 'older-than-this-change', 'fixed', 'does-not-hold', 'refuted-now']
+const PRIOR_ORDER = ['still-holds', 'fixed', 'does-not-hold', 'refuted-now']
 const priorRank = (e) => (PRIOR_ORDER.includes(e.now) ? PRIOR_ORDER.indexOf(e.now) : PRIOR_ORDER.length)
 const priorAccount = (findingIdOf) => priorEntries(findingIdOf).sort((a, b) => priorRank(a) - priorRank(b))
 const priorEntries = (findingIdOf) => PRIOR.map((p) => {
@@ -2071,9 +2069,8 @@ const priorEntries = (findingIdOf) => PRIOR.map((p) => {
     .filter((r) => (r.candidate.priorIds || []).includes(p.id))
   let now = v ? v.verdict : 'not-read'
   if (rs.length) {
-    const held = rs.filter((r) => r.outcome === 'holds')
-    const best = held.find((r) => !leftOut.has(r.candidate.id)) || held[0] || rs.find((r) => r.outcome === 'unverified') || rs[0]
-    now = best.outcome === 'holds' ? (leftOut.has(best.candidate.id) ? 'older-than-this-change' : 'still-holds') : (best.outcome === 'unverified' ? 'unverified' : 'refuted-now')
+    const best = rs.find((r) => r.outcome === 'holds') || rs.find((r) => r.outcome === 'unverified') || rs[0]
+    now = best.outcome === 'holds' ? 'still-holds' : (best.outcome === 'unverified' ? 'unverified' : 'refuted-now')
     return { id: p.id, issue: p.issue, sha: p.sha, title: p.title, severity: p.severity,
              verdict: v ? v.verdict : null, evidence: v ? v.evidence : null, now,
              candidateId: best.candidate.id, findingId: findingIdOf ? findingIdOf(best.candidate.id) : null }
@@ -2089,9 +2086,7 @@ const priorNext = PRIOR.length ? [
   'this pull request published and no later review settled. Put one `earlier`',
   'entry per finding, none dropped, in the `priorFindings` order: `status`,',
   '`issue`, `title`, `was` (its severity) and `settles`, what settles it. Status',
-  'from `now`: Still holds (name the finding id it is published as; for',
-  'older-than-this-change `settles` says only that the code is not this pull',
-  'request\'s, so it is not listed as a finding), Fixed or',
+  'from `now`: Still holds (name the finding id it is published as), Fixed or',
   'Does not hold (with `evidence`), Refuted now (the panel rejected the',
   're-proposal; give the deciding line), or Not settled (unverified, cannot-tell,',
   'not-read or holds-unproposed; those also go in `notCovered`). Every entry is',
@@ -2108,10 +2103,10 @@ if (!candidates.length) {
     coverage: { ...coverageBase, candidatesUnverified: 0, severityChanged: [],
                 reLookApplicable: true,
                 marginalReLooked: 0, rescuedOnReLook: [], reLookFailed: [], anchorDoubted: [],
-                // Present and zero rather than absent: the stamp asks for them
-                // on every report, and a field the Lead has to invent a
+                // Present and zero rather than absent: the stamp asks for all
+                // three on every report, and a field the Lead has to invent a
                 // value for is how a stamp stops being copied from a result.
-                confirmed: 0, published: 0, merged: 0, preExisting: 0, privacyCandidates: 0, fundsCandidates: 0,
+                confirmed: 0, published: 0, merged: 0, privacyCandidates: 0, fundsCandidates: 0,
                 provenanceCounts: provenanceTally(),
                 provenanceCorrected: [], provenanceDisputed: [],
                 mergeApplicable: false, mergeClusters: 0, mergeFailed: 0, mergeGroups: [] },
@@ -2222,10 +2217,10 @@ const verifyAngle = (c, angle, plain) => decide(
      'proposer\'s rating is withheld; the count settles the published severity',
      'from what the panel reads.',
      '',
-     'WHETHER THIS DIFF CAUSED IT IS NOT A REASON TO REJECT IT. Vote on whether the',
-     'defect is real. Whose it is goes in provenance, and it decides something',
-     'else: a pre-existing finding below HIGH is left out of the report. So read',
-     'origin/base AND the diff before you answer, "-" lines included. The question is',
+     'WHETHER THIS DIFF CAUSED IT IS NOT A REASON TO REJECT IT. A weakness that',
+     'reads the same on origin/base still lets somebody do something they should',
+     'not, and this run found it. Read origin/base to say WHICH of these it is,',
+     'in provenance, and do not let the answer change your vote. The question is',
      'WHERE THE VULNERABLE CODE IS, not how old it is: check whether the cited',
      'line appears as a "+" in git diff origin/base...HEAD.',
      '  introduced       the code is inside this pull request\'s changes: a line',
@@ -2282,11 +2277,10 @@ const judged = await parallel(candidates.map((c) => () =>
   // The panel checks the provenance rather than taking the proposer's word.
   // Only verifiers who confirmed the finding are asked: a verifier that
   // rejected it has no standing to relabel it. When they agree, that is the
-  // label. When they split below HIGH, the label is one of those that tie the
-  // finding to the change: the proposer's if any of them backs it, otherwise
-  // the weakest. `pre-existing` takes a finding out of the report there, so it
-  // needs every confirming verifier, and the proposer too where only one
-  // confirmed it (a finding the advocate restored).
+  // label. When they split, the proposer's label stands if any of them backs
+  // it; otherwise the weakest label any of them would defend. Settling every
+  // split at the weakest label turned "introduced" into "pre-existing" on one
+  // vote, and that label tells a maintainer to merge and file it elsewhere.
   const provRankV = (p) => { const i = PROVENANCES.indexOf(p); return i < 0 ? PROVENANCES.length : i }
   const provVotes = agreeing.map((v) => v.provenance).filter(Boolean)
   const provAgreed = provVotes.length && provVotes.every((p) => p === provVotes[0])
@@ -2312,15 +2306,15 @@ const judged = await parallel(candidates.map((c) => () =>
   // Except at CRITICAL and HIGH, where any confirming verifier's
   // `pre-existing` settles it: that label is what files the review privately,
   // and a severe finding wrongly called this change's own is published.
-  const provLabels = provVotes.length > 1 ? provVotes : provVotes.concat(c.provenance)
-  const provTied = provLabels.filter((p) => p !== 'pre-existing')
-  const old = sevRank(severity) <= sevRank('HIGH')
-    ? provVotes.includes('pre-existing') : !provTied.length
-  const provenance = old ? 'pre-existing'
-    : (provAgreed && provAgreed !== 'pre-existing' ? provAgreed
-      : (provTied.includes(c.provenance) || !provTied.length ? c.provenance
-        : provTied.reduce((a, b) => (provRankV(b) > provRankV(a) ? b : a))))
-  const provenanceDisputed = provVotes.some((p) => p !== provenance)
+  const provenance = provAgreed
+    || (sevRank(severity) <= sevRank('HIGH') && provVotes.includes('pre-existing') ? 'pre-existing' : null)
+    || (provVotes.includes(c.provenance) ? c.provenance : null)
+    || (provVotes.length
+        ? provVotes.reduce((a, b) => (provRankV(b) > provRankV(a) ? b : a))
+        // Nobody answered, so nothing checked the proposer's word. Its own
+        // label stands and the report says the panel did not settle it.
+        : c.provenance)
+  const provenanceDisputed = provVotes.length > 1 && !provAgreed
     ? { proposed: c.provenance, votes: provVotes, settled: provenance } : null
   const severitySplit = new Set(ratedSeverities).size > 1 ? ratedSeverities : null
   const rejecting = cast.filter((v) => v.holds === false).length
@@ -2709,15 +2703,6 @@ if (mergeApplicable) {
     : 'nothing merged: all ' + holds.length + ' confirmed candidate(s) are separate defects')
 }
 
-// Only now, with every label settled and every defect one entry, do the older
-// ones leave: see REPORTED_WHEN_OLD. After the merge, so a defect this change
-// has and an untouched copy shares keeps that copy as a site.
-const isOlder = (f) => f.provenance === 'pre-existing' && sevRank(f.severity) > sevRank(REPORTED_WHEN_OLD)
-const older = findings.filter(isOlder)
-findings = findings.filter((f) => !isOlder(f))
-leftOut = new Set(older.flatMap((f) => (f.merged ? f.merged.sites.map((x) => x.id) : [f.candidate.id])))
-if (older.length) log(older.length + ' confirmed finding(s) below ' + REPORTED_WHEN_OLD + ' are older than this change and left out of the report')
-
 // A merged pull request's findings may already be fixed by a later change.
 // Each is read again on master and on origin/base, the branch it merged into.
 // An entry leaves `findings` for `fixedOnMaster` only when no site holds on
@@ -2815,7 +2800,11 @@ mergeGroups = findings.filter((f) => f.merged).map((f) => ({
 fixedOnMaster.sort((x, y) => sevRank(x.severity) - sevRank(y.severity))
 fixedOnMaster.forEach((f, i) => { f.id = 'M' + (i + 1) })
 
-findings.sort((x, y) => sevRank(x.severity) - sevRank(y.severity) ||
+// The change's own findings come first, then the ones older than it. A CRITICAL
+// or HIGH leads whoever wrote it: it is a live bug.
+const isAside = (f) => f.provenance === 'pre-existing' && sevRank(f.severity) > sevRank('HIGH')
+findings.sort((x, y) => isAside(x) - isAside(y) ||
+                        sevRank(x.severity) - sevRank(y.severity) ||
                         CONFIDENCES.indexOf(x.confidence) - CONFIDENCES.indexOf(y.confidence))
 findings.forEach((f, i) => { f.id = 'F' + (i + 1) })
 
@@ -2827,7 +2816,6 @@ if (unverified.length) log(unverified.length + ' candidate(s) got no answer from
 log(holds.length + ' stood up, ' + refuted.length + ' taken apart' +
     (mergedAway ? ', ' + mergedAway + ' folded by merging' : '') +
     (fixedOnMaster.length ? ', ' + fixedOnMaster.length + ' fixed on master' : '') +
-    (older.length ? ', ' + older.length + ' older than this change' : '') +
     ', published as ' + findings.length)
 
 const findingIdOf = (cid) => {
@@ -2854,7 +2842,7 @@ return {
     anglesRetried,
     reLookApplicable: true,
     marginalReLooked: marginal.length,
-    rescuedOnReLook: promoted.filter((p) => !leftOut.has(p.id)),
+    rescuedOnReLook: promoted,
     // The ones whose advocate returned nothing. They stay refuted, because
     // the panel did reject them, but nothing re-examined that rejection and
     // the report must not imply otherwise.
@@ -2865,19 +2853,17 @@ return {
     // candidates too -- sending the Lead to correct an entry no reader can
     // find in the report.
     anchorDoubted: findings.filter((r) => r.anchorDoubted >= 2).map((r) => r.candidate.id),
-    // THE FOUR THE STAMP IS BUILT FROM, and they are not interchangeable.
+    // THE THREE THE STAMP IS BUILT FROM, and they are not interchangeable.
     // `confirmed` counts CANDIDATES whose panel said holds, so it is unmoved by
     // the merge and `confirmed + refuted + unverified == candidates` still
     // holds by construction -- the harness checks that identity and a merge
     // that shifted it would read as a fabricated stamp. `published` counts the
-    // entries actually written under `## Findings`, `preExisting` the entries
-    // left out as older than this change, and `merged` what the rest of the
-    // difference is: `published + fixedOnMaster + merged + preExisting ==
-    // confirmed`, which the harness also checks. Do not derive `confirmed` from the length of `findings` any more.
+    // entries actually written under `## Findings`, and `merged` is what the
+    // difference is: `published + fixedOnMaster + merged == confirmed`, which
+    // the harness also checks. Do not derive `confirmed` from the length of `findings` any more.
     confirmed: holds.length,
     published: findings.length,
     merged: mergedAway,
-    preExisting: older.length,
     // Stamped as privacy= and funds=, for the record; they no longer route
     // anything (see scripts/disclosure.py). A LOW
     // privacy candidate in code an unmerged change introduces is not counted,
@@ -2895,8 +2881,9 @@ return {
       FUNDS_TEXT.test([r.candidate.title, r.candidate.reaches, r.candidate.rationale,
         r.candidate.missingGuard].join(' '))).length,
     // Merged pull requests only. Entries moved out of `findings` because they
-    // no longer hold on master. `masterUnchecked` are ids whose check returned
-    // nothing for some site; `masterUnsupported` are ids read as fixed with no fixing
+    // no longer hold on master: `published + fixedOnMaster + merged ==
+    // confirmed`. `masterUnchecked` are ids whose check returned nothing for
+    // some site; `masterUnsupported` are ids read as fixed with no fixing
     // commit named. Both stayed in `findings`.
     masterRef: MASTER,
     fixedOnMaster: fixedOnMaster.length,
@@ -2914,10 +2901,10 @@ return {
       return t
     }, provenanceTally()),
     provenanceCorrected: holds
-      .filter((h) => !leftOut.has(h.candidate.id) && h.provenance !== h.candidate.provenance)
+      .filter((h) => h.provenance !== h.candidate.provenance)
       .map((h) => ({ id: h.candidate.id, proposed: h.candidate.provenance, settled: h.provenance })),
     provenanceDisputed: holds
-      .filter((h) => !leftOut.has(h.candidate.id) && h.provenanceDisputed)
+      .filter((h) => h.provenanceDisputed)
       .map((h) => ({ id: h.candidate.id, ...h.provenanceDisputed })),
     // The stage itself, so the report can say what happened rather than the
     // reader inferring it from a count. `mergeApplicable` false means nothing
@@ -2947,22 +2934,24 @@ return {
     '`sites`, and four blocks: `defect`, `impact` with `needs`, `fix`, and',
     '`cameFrom`. There is no field for anything else.',
     '',
+    'THE REPORT IS ABOUT THIS CHANGE. The findings come with its own first and the',
+    'older ones below HIGH after them: keep that order. `result` and `summary` lead',
+    'with what the change did, and an older finding below HIGH gets a clause at most.',
+    '',
     'EVERY FINDING CARRIES A `provenance`, settled by the panel and not by its',
     'proposer, and the report carries it as the finding\'s `provenance`:',
     'introduced, newly-reachable or pre-existing, which say where the vulnerable',
-    'code sits relative to the diff rather than how old it is.',
-    'THE REPORT IS ABOUT THIS CHANGE. A confirmed finding below ' + REPORTED_WHEN_OLD + ' that is older',
-    'than it is not returned: coverage.preExisting is how many there were, for the',
-    'stamp and nothing else. Never write that any were left out, how many, or what',
-    'they were, in any field, and add none you noticed yourself. A pre-existing',
-    'finding that IS returned is a live bug: publish it like any other, say in the',
-    'entry and in `result` that it is not this change\'s, and never imply the author',
-    'created it. coverage.provenanceCounts is the',
+    'code sits relative to the diff rather than how old it is. A finding',
+    'that is not this change\'s is still published -- the run found a real',
+    'weakness in code this change touches -- but the reader has to be told, in',
+    'the entry and in `result`, so they can tell "do not merge this" from',
+    '"file this against master". Never imply an author created something the',
+    'panel called pre-existing. The harness writes the phrase that labels the',
+    'issue `pre-existing` from `provenance`. coverage.provenanceCounts is the',
     'breakdown, coverage.provenanceCorrected names every entry whose proposer got',
     'the label wrong and the panel fixed it, and coverage.provenanceDisputed names',
-    'the ones the confirming verifiers disagreed on (below HIGH a label that ties',
-    'the finding to this change stands if one backs it): both go in',
-    '`coverage.corrections`. A',
+    'the ones the confirming verifiers disagreed on (below HIGH the proposer\'s',
+    'label stands if one backs it): both go in `coverage.corrections`. A',
     '`relationToDiff` saying the change restores a released behaviour goes in',
     '`cameFrom`. On a merged entry `provenanceMixed` means the sites differ, so',
     'say in `cameFrom` where each site\'s code sits rather than one answer for all',
@@ -3084,9 +3073,8 @@ return {
     '',
     'THE STAMP counts PROPOSALS, not entries: `confirmed` is coverage.confirmed and',
     'NOT the length of `findings`, `published` is coverage.published, `merged` is',
-    'coverage.merged, `fixedOnMaster` is coverage.fixedOnMaster, `preExisting` is',
-    'coverage.preExisting. Both `confirmed + refuted + unverified == candidates` and',
-    '`published + fixedOnMaster + merged + preExisting == confirmed` are checked by',
-    'the harness.',
+    'coverage.merged, `fixedOnMaster` is coverage.fixedOnMaster. Both',
+    '`confirmed + refuted + unverified == candidates` and',
+    '`published + fixedOnMaster + merged == confirmed` are checked by the harness.',
   ].join('\n'),
 }

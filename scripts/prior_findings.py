@@ -11,7 +11,7 @@ lists it as Fixed, Does not hold, Refuted now or Still holds (that review
 published it again). Those statuses are report text, so a CRITICAL or HIGH
 finding is never settled by them: it is read again until its issue is
 closed. A MEDIUM or LOW one marked as not introduced by the pull request is
-left out too: a review no longer reports those, so nothing reads them again.
+left out too: it was reported once, and a re-review is about the change.
 Issues are never closed automatically, so the same finding can appear
 in several; it is taken once, from the newest.
 

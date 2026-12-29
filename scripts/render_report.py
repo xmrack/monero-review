@@ -38,7 +38,7 @@ CAME_FROM = {"introduced": "Introduced by this change",
              "newly-reachable": "Newly reachable",
              "pre-existing": "Pre-existing"}
 STAMP_FIELDS = ("profile", "units", "cells", "failedCells", "angles", "candidates", "confirmed",
-                "published", "fixedOnMaster", "merged", "preExisting", "refuted", "unverified", "unaccounted",
+                "published", "fixedOnMaster", "merged", "refuted", "unverified", "unaccounted",
                 "deferred", "drift", "driftPublished", "comments", "prior", "privacy", "funds")
 # Any line break a Markdown renderer or a regex could take as one.
 BREAKS = re.compile(r"[ \t]*[\r\n\v\f\x1c-\x1e\x85  ]+[ \t]*")

@@ -25,23 +25,23 @@ Your subject is what this pull request did. Read every `-` line in your unit
 for a bounds test, an early return, an assertion or a validation that is simply
 gone, and for a signature or type change that widened what gets accepted. That
 is the best hunting ground. Then the holes in what it adds, and the old code it
-exposes to an input that never reached it before.
+exposes to an input that never reached it before. Settle all of that first.
 
-A weakness that reads the same on `origin/base`, in code the change neither
-wrote nor exposes, is not what you are here for. Propose it only when you would
-rate it CRITICAL or HIGH. When you cannot tell whether the change is involved,
-propose it and say why.
+An older weakness you come across on the way still counts, at any severity:
+propose it, labelled `pre-existing`. Do not go looking for one, and do not go on
+to its siblings when you find one.
 
 Label every candidate with `provenance` and `relationToDiff` as the shared rules
-above say, and get the label right in both directions. Calling code the diff
-added `pre-existing` takes the change's own defect out of the report. Calling an
-untouched hole `introduced` blames somebody for what they inherited.
+above say, and get the label right in both directions: calling code the diff
+added `pre-existing` tells a maintainer the author did not write a line the
+author wrote, and calling an untouched hole `introduced` blames somebody for
+what they inherited.
 
 # Your unit is still the scope
 
 What you were given, and the paths you walked out of it while tracing this
-change, are the boundary. Do not go looking in code this change neither touches
-nor reaches.
+change, are the boundary. A weakness you meet on that walk counts whoever wrote
+it. Going looking in code this change neither touches nor reaches does not.
 
 # Working the unit
 
@@ -58,13 +58,13 @@ lower a candidate because of it.
 **Check the siblings.** Monero implements many paths two or three times: JSON,
 binary and ZMQ RPC; P2P relay, RPC submission and transactions inside blocks;
 three wallet front ends; legacy and Carrot scanning. `lenses.md` lists them
-under "Parallel implementations". For each defect you find and each guard the
+under "Parallel implementations". For each defect of the change and each guard the
 diff adds, read the sibling paths. A guard on one copy is not a guard on the
 other. The question is what this change got wrong there: a copy it made disagree
 with the others, or one its own fix had to cover. Where the change claims to fix
 something and a path the claim covers still does it, put that in
 `commentDiscrepancy` with the claim quoted, even when the path is untouched, and
-propose it as well if you would rate it CRITICAL or HIGH.
+propose what is left as a candidate as well.
 
 The serializer macros are where text search is least trustworthy and the trust
 boundary is highest. `g++ -E -I contrib/epee/include -I src <header that uses
