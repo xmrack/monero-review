@@ -385,7 +385,15 @@ For each defect and each guard the diff adds, check the siblings:
   `on_get_outs_bin`, `get_blocks.bin`) and the ZMQ `DaemonHandler::handle`
   overloads, each with its own restricted check.
 - **Wallet front ends:** `simplewallet`, `wallet_rpc_server` and the wallet API
-  in `src/wallet/api/` all validate user input before calling `wallet2`.
+  in `src/wallet/api/` all validate user input before calling `wallet2`, but
+  they do not validate the same things. For example,
+  `WalletImpl::createTransactionMultDest` accepts a 64-hex standalone payment
+  ID and writes it unencrypted into `tx_extra`
+  (`git grep -n 'set_payment_id_to_tx_extra_nonce(extra_nonce, payment_id_long)' src/wallet/api/wallet.cpp`),
+  while simplewallet (`LONG_PAYMENT_ID_SUPPORT_CHECK`) and `wallet_rpc_server`
+  (`validate_transfer`) reject it
+  (`git grep -n 'LONG_PAYMENT_ID_SUPPORT_CHECK\|Standalone payment IDs are obsolete' src/simplewallet src/wallet/wallet_rpc_server.cpp`).
+  Check each front end separately.
 - **Wallet scanning:** refresh (`process_new_transaction`), `scan_tx`, the
   cold-signing import paths, and, on the FCMP++ branch, legacy and Carrot
   scanning.
