@@ -418,7 +418,14 @@ for public and private zones.
   already connected; if nothing remains it retries without the subnet filter.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
+  syncing, it drops one synced outbound peer, in every zone. The code intends
+  to spare anchors, but the exemption has no effect: `m_anchor` is set only on
+  the context copy returned by connect (`connect_and_handshake_with_peer` in
+  `src/p2p/net_node.inl` sets `con->m_anchor`), and the callback in
+  `do_handshake_with_peer` overwrites that copy with the live context
+  (`context_ = context`). Restored anchors are rotated like any other peer,
+  and `should_drop_connection` does not spare them either.
+  `git grep -n m_anchor -- src` shows no write to the live context.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
   minute. An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
