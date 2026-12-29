@@ -151,6 +151,16 @@ Note that they differ in kind: `CHECK_AND_ASSERT_MES` logs and returns, the
 (`-DNDEBUG` in `CMakeLists.txt`) — if your refutation depends on an assertion,
 say which kind it is.
 
+**A floating-point guard may not survive the release build.** Release builds
+other than Windows, ARM and PowerPC use `-O3 -ffast-math` (`OPT_FLAGS_RELEASE`
+and `CMAKE_CXX_FLAGS_RELEASE` in the top-level `CMakeLists.txt`). That implies
+`-ffinite-math-only`, so the compiler may fold `std::isfinite` to true and
+`std::isnan` or `std::isinf` to false. A guard that relies on one of them does
+not refute a finding on those builds. List the guards affected with
+`git grep -n 'isfinite\|isnan\|isinf' -- src contrib/epee`; one is in
+`t_cryptonote_protocol_handler::calculate_block_queue_limit`
+(`src/cryptonote_protocol/cryptonote_protocol_handler.inl`).
+
 ## The caller already validated it
 
 C++ makes this easy to miss: the dangerous function is a private helper with
