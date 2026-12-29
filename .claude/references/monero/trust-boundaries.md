@@ -231,8 +231,15 @@ A network attacker is usually equivalent. `--daemon-ssl` defaults to
 `autodetect`. That mode reconnects in plaintext when the TLS handshake fails
 (`blocked_mode_client::connect` in `net_helper.h`). Even when TLS succeeds in
 that mode, the verify callback in `contrib/epee/src/net_ssl.cpp` accepts an **unverified**
-certificate and only logs "SSL peer has not been verified". Only a
-fingerprint or a CA-verified mode authenticates the node.
+certificate and only logs "SSL peer has not been verified", even with
+fingerprints pinned or a CA file given. A fingerprint or CA authenticates the
+node only when SSL support is `enabled` (`ssl_options_t::configure`, same
+file). `make_basic` (`ssl_required`, `wallet2.cpp`) keeps it `enabled` when
+the user gives fingerprints or a CA file and leaves `--daemon-ssl` defaulted.
+The wallet RPC `set_daemon` does not: `wallet_rpc_server::on_set_daemon`
+(`wallet_rpc_server.cpp`) overwrites the mode with the request's
+`ssl_support`, which defaults to `autodetect` (`COMMAND_RPC_SET_DAEMON` in
+`wallet_rpc_server_commands_defs.h`).
 
 `--trusted-daemon` (assumed by `make_basic` when the address is `localhost`,
 `*.localhost` or a loopback literal, via `tools::is_local_address`) enables
