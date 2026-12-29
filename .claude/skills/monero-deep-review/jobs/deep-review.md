@@ -143,12 +143,10 @@ values.
 
 So does `provenance` (`introduced`, `newly-reachable` or `pre-existing`):
 return it exactly as given, as the finding's `provenance`, and whenever any
-finding is not this change's say so in `result`. Findings below HIGH that are
-older than the change are not returned: `coverage.preExisting` counts them for
-the stamp, and the report never mentions them. Put
+finding is not this change's say so in `result`. Put
 `coverage.provenanceCorrected` (proposers the panel overruled) and
-`coverage.provenanceDisputed` (confirming verifiers that split; below HIGH the
-label is one that ties the finding to the change)
+`coverage.provenanceDisputed` (confirming verifiers that split; the proposer's
+label stands if any of them backs it, otherwise the weakest any would defend)
 in `coverage.corrections`. Where a merged entry carries `provenanceMixed`, say
 in `cameFrom` where each site's code sits instead of giving one answer for all
 of them.

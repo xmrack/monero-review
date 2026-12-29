@@ -109,10 +109,9 @@ rejection whatever you set in `holds`.
 # Provenance
 
 Read `git show origin/base:<path>` and check the label against the shared
-rules. Read the diff too, `-` lines included. The label decides what is
-published: below HIGH, a finding every confirming verifier calls `pre-existing`
-is left out of the report, and one called `introduced` tells the author they
-broke something. Only verifiers who confirm the finding vote on its label.
+rules. Correcting `introduced` down to `pre-existing` matters most: it is the
+difference between telling somebody they broke this and telling them they
+inherited it. Only verifiers who confirm the finding vote on its label.
 
 # Where to land
 

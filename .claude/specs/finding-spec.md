@@ -75,10 +75,9 @@ is not a gap to report. It is the analysis to do.
 
 **The review is of this change.** Propose what it did: code it adds or
 modifies, a guard it deletes or weakens, a hole in a check it adds, old code it
-exposes to a new input. An older weakness, in code it neither wrote nor exposes,
-is a candidate only when you would rate it CRITICAL or HIGH. Below that the
-workflow leaves it out of the report once the panel agrees it is older. When you
-cannot tell whether the change is involved, propose it.
+exposes to a new input. An older weakness you come across while tracing it, in
+code it neither wrote nor exposes, is a candidate too, at any severity. Do not go
+looking for one, or go on to its siblings when you find one.
 
 Every candidate carries `provenance`, one of `introduced`, `newly-reachable` or
 `pre-existing`, with `relationToDiff` naming the line that settles it (see the
@@ -112,8 +111,8 @@ required.
 
 **An incomplete fix goes there too.** Where the change claims to fix or prevent
 something and a path the claim covers still does it, quote the claim and name the
-input that still gets through, even when the path is untouched. If what is left
-would rate CRITICAL or HIGH, propose it as a candidate as well.
+input that still gets through, even when the path is untouched. Propose what is
+left as a candidate as well.
 
 # Where it is
 
@@ -308,14 +307,13 @@ then set `provenance`:
   exposes it, so an old weakness now faces an input it never faced. Name the
   changed line that lets the input through.
 - **`pre-existing`**: the code is outside the pull request's changes, and the
-  diff neither wrote it nor made it reachable. Reported only at CRITICAL or HIGH.
+  diff neither wrote it nor made it reachable. Still a candidate.
 
 A verifier reads `origin/base` and can correct the label, most importantly
 downward: `introduced` says an author broke something, and that claim has to be
-earned. Below HIGH, `pre-existing` needs every verifier who confirmed the
-finding. Where they split, the label is one that ties it to the change: the
-proposer's if any of them backs it, otherwise the weaker, and the report says so.
-At CRITICAL and HIGH one vote for `pre-existing` settles it.
+earned. Where the verifiers who confirmed it split, the proposer's label stands
+if any of them backs it, otherwise the weakest any of them would defend, and
+the report says so.
 
 The label is measured against `origin/base`, which may be a commit no release
 ever carried. When `origin/release` exists (PR_CONTEXT.md names it) and the

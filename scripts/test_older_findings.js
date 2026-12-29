@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-/* Which confirmed findings .claude/workflows/monero-deep-scan.js reports, run
-   with stand-in agents: findings older than the pull request leave the report
-   below HIGH, everything else stays, and the stamp's counts still add up.
+/* How .claude/workflows/monero-deep-scan.js reports findings older than the pull
+   request, run with stand-in agents: every confirmed one is reported, below HIGH
+   after the pull request's own, and the stamp's counts add up.
 
        node scripts/test_older_findings.js
 
@@ -16,34 +16,29 @@ const run = new (Object.getPrototypeOf(async () => {}).constructor)('agent', 'pa
 const [NEW, REACHED, OLD] = ['introduced', 'newly-reachable', 'pre-existing']
 const no = 'rejects'
 // name: [the proposer's label, its severity, each verifier's label (or `no`),
-// what the report does with it, the published label], then options.
+// the published label, or null when it is refuted], then options.
 const CASES = {
-  'new low': [NEW, 'LOW', [NEW, NEW], 'kept', NEW],
-  'exposed medium': [REACHED, 'MEDIUM', [REACHED, REACHED], 'kept', REACHED],
-  'old low': [OLD, 'LOW', [OLD, OLD], 'left out'],
-  'old medium': [OLD, 'MEDIUM', [OLD, OLD], 'left out'],
-  'old high': [OLD, 'HIGH', [OLD, OLD], 'kept', OLD],
-  'old critical': [OLD, 'CRITICAL', [OLD, OLD], 'kept', OLD],
-  'called old, one verifier says new': [OLD, 'LOW', [OLD, NEW], 'kept', NEW],
-  'called new, one verifier says old': [NEW, 'MEDIUM', [NEW, OLD], 'kept', NEW],
-  'called new, one says old and one exposed': [NEW, 'LOW', [OLD, REACHED], 'kept', REACHED],
-  'called new, both verifiers say old': [NEW, 'LOW', [OLD, OLD], 'left out'],
-  'high, one verifier says old': [NEW, 'HIGH', [NEW, OLD], 'kept', OLD],
-  'old, rated high by one verifier': [OLD, 'MEDIUM', [OLD, OLD], 'kept', OLD, { rated: ['HIGH', 'LOW'] }],
-  'restored, called new, its one verifier says old': [NEW, 'LOW', [OLD, no], 'kept', NEW],
-  'restored, old by both': [OLD, 'LOW', [OLD, no], 'left out'],
-  'refuted old': [OLD, 'LOW', [no, no], 'refuted'],
-  'same defect, changed copy': [NEW, 'LOW', [NEW, NEW], 'kept', NEW, { file: 'src/twin.cpp', group: 'a' }],
-  'same defect, untouched copy': [OLD, 'LOW', [OLD, OLD], 'a site', NEW, { file: 'src/twin.cpp', group: 'a' }],
-  'old twice, one': [OLD, 'LOW', [OLD, OLD], 'left out', null, { file: 'src/both.cpp', group: 'b' }],
-  'old twice, two': [OLD, 'MEDIUM', [OLD, OLD], 'left out', null, { file: 'src/both.cpp', group: 'b' }],
+  'old low': [OLD, 'LOW', [OLD, OLD], OLD],
+  'old medium': [OLD, 'MEDIUM', [OLD, OLD], OLD],
+  'new low': [NEW, 'LOW', [NEW, NEW], NEW],
+  'exposed medium': [REACHED, 'MEDIUM', [REACHED, REACHED], REACHED],
+  'old high': [OLD, 'HIGH', [OLD, OLD], OLD],
+  'new high': [NEW, 'HIGH', [NEW, NEW], NEW],
+  'old critical': [OLD, 'CRITICAL', [OLD, OLD], OLD],
+  'called new, one verifier says old': [NEW, 'MEDIUM', [NEW, OLD], NEW],
+  'called new, both verifiers say old': [NEW, 'LOW', [OLD, OLD], OLD],
+  'high, one verifier says old': [NEW, 'HIGH', [NEW, OLD], OLD],
+  'restored old': [OLD, 'LOW', [OLD, no], OLD],
+  'refuted old': [OLD, 'LOW', [no, no], null],
+  'same defect, changed copy': [NEW, 'LOW', [NEW, NEW], NEW, { file: 'src/twin.cpp' }],
+  'same defect, untouched copy': [OLD, 'LOW', [OLD, OLD], NEW, { file: 'src/twin.cpp' }],
 }
 
 const failures = []
 const check = (what, ok, detail) => { if (!ok) failures.push(what + (detail === undefined ? '' : ': ' + JSON.stringify(detail))) }
 
 async function scan(names, extra) {
-  const file = (n) => (CASES[n][5] || {}).file || 'src/' + n.replace(/[^a-z]+/g, '_') + '.cpp'
+  const file = (n) => (CASES[n][4] || {}).file || 'src/' + n.replace(/[^a-z]+/g, '_') + '.cpp'
   const files = [...new Set(names.map(file))].concat('src/quiet.cpp')
   const candidate = (n) => ({
     title: n, file: file(n), line: 10 * (names.indexOf(n) + 1), symbol: 'f' + names.indexOf(n), snippet: 'x',
@@ -56,19 +51,16 @@ async function scan(names, extra) {
     calls.push({ label, prompt })
     if (label.startsWith('map:'))
       return { units: [{ name: 'u', paths: files, role: 'r', boundary: 'b', lenses: ['memory-safety'] }], excluded: [] }
-    if (label.startsWith('research:prior'))
-      return { candidates: extra.prior.map(([n], i) => ({ ...candidate(n), priorId: 'P' + (i + 1) })),
-               priorVerdicts: extra.prior.map((_, i) => ({ id: 'P' + (i + 1), verdict: 'holds', evidence: 'e' })) }
     if (label.startsWith('research:'))
-      return { candidates: names.filter((n) => !(extra.prior || []).some(([p]) => p === n)).map(candidate) }
+      return { candidates: names.map(candidate) }
     if (label.startsWith('verify:')) {
-      const n = named(prompt), [, severity, votes, , , opts = {}] = CASES[n]
+      const n = named(prompt), [, severity, votes] = CASES[n]
       const i = angles.get(n) || 0
       angles.set(n, i + 1)
       return votes[i] === no
         ? { holds: false, reasoning: 'r', decidingLine: 'd', provenance: NEW, consequence: 'c', consequenceClass: 'none', graphRoute: 'g' }
         : { holds: true, reasoning: 'r', decidingLine: 'd', provenance: votes[i], consequence: 'c', graphRoute: 'g',
-            consequenceClass: 'resource-exhaustion', severity: (opts.rated || [])[i] || severity, anchorMatches: true }
+            consequenceClass: 'resource-exhaustion', severity, anchorMatches: true }
     }
     if (label.startsWith('relook:')) return { rebutted: true, reasoning: 'r', decidingLine: 'd' }
     if (label.startsWith('merge:')) {
@@ -95,39 +87,21 @@ async function main() {
     const at = (master ? 'merged' : 'open') + ' pull request, '
     const c = out.coverage
     for (const n of names) {
-      const [, , , want, label] = CASES[n]
+      const label = CASES[n][3]
       const f = out.findings.find((x) => sitesOf(x).includes(n))
-      check(at + n, want === 'kept' || want === 'a site' ? f && f.provenance === label : !f, f && f.provenance)
-      check(at + n + ' is refuted', (want === 'refuted') === out.refuted.some((r) => r.candidate.title === n))
+      check(at + n, label ? f && f.provenance === label : !f && out.refuted.some((r) => r.candidate.title === n), f && f.provenance)
     }
-    const small = (f) => f.provenance === OLD && !['CRITICAL', 'HIGH'].includes(f.severity)
-    check(at + 'no old finding below HIGH is reported', !out.findings.some(small))
-    check(at + 'left out', c.preExisting === names.filter((n) => CASES[n][3] === 'left out').length - 1, c.preExisting)
+    const order = out.findings.map((f) => f.severity + ' ' + (f.provenance === OLD ? 'old' : 'new'))
+    const severe = order.filter((x) => /^(CRITICAL|HIGH)/.test(x)).length
+    const rest = order.slice(severe).map((x) => x.split(' ')[1])
+    check(at + 'CRITICAL and HIGH lead', order[0] === 'CRITICAL old' && order.slice(0, severe).every((x) => /^(CRITICAL|HIGH)/.test(x)), order)
+    check(at + 'then its own before older ones', rest.includes('new') && rest.lastIndexOf('new') < rest.indexOf('old'), order)
+    check(at + 'and by severity in each', order.slice(severe).join() === 'MEDIUM new,MEDIUM new,LOW new,LOW new,MEDIUM old,LOW old,LOW old,LOW old', order)
+    check(at + 'ids follow the order', out.findings.every((f, i) => f.id === 'F' + (i + 1)))
     check(at + 'candidates add up', c.confirmed + out.refuted.length + c.candidatesUnverified === c.candidatesDistinct, c)
-    check(at + 'findings add up', c.published + c.fixedOnMaster + c.merged + c.preExisting === c.confirmed, c)
-    check(at + 'published is the findings', c.published === out.findings.length)
-    // Nothing the Lead reads names one that was left out.
-    const said = JSON.stringify({ ...out, next: '' })
-    for (const n of names.filter((x) => CASES[x][3] === 'left out')) check(at + n + ' is named to the Lead', !said.includes(n))
-    check(at + 'splits are disclosed', c.provenanceDisputed.length === names.filter((n) => CASES[n][4] &&
-      CASES[n][2].some((v) => v !== no && v !== CASES[n][4])).length - 1, c.provenanceDisputed)
-    const reread = calls.filter((x) => x.label.startsWith('master:'))
-    check(at + 'reread on master', reread.length === (master ? out.findings.length : 0), reread.length)
-    if (process.argv[2] === '--dump' && !master) console.log(JSON.stringify(c))
+    check(at + 'findings add up', c.published + c.fixedOnMaster + c.merged === c.confirmed && c.published === out.findings.length, c)
+    check(at + 'reread on master', calls.filter((x) => x.label.startsWith('master:')).length === (master ? out.findings.length : 0))
   }
-
-  const prior = [['old low', 11], ['new low', 12]]
-  const { out } = await scan(['old low', 'new low'], { prior, args: { priorFindings:
-    prior.map(([title, issue]) => ({ issue, sha: 's', severity: 'LOW', title, body: 'b' })) } })
-  const now = Object.fromEntries(out.priorFindings.map((p) => [p.issue, [p.now, p.findingId]]))
-  check('an earlier finding that is older', now[11] && now[11][0] === 'older-than-this-change' && now[11][1] === null, now)
-  check('an earlier finding that is not', now[12] && now[12][0] === 'still-holds' && now[12][1] === 'F1', now)
-
-  const none = (await scan([], {})).out
-  check('no candidates', none.coverage.preExisting === 0 && none.coverage.confirmed === 0 && !none.findings.length, none.coverage)
-  const only = (await scan(['old low'], {})).out
-  check('only an old finding', only.coverage.preExisting === 1 && only.coverage.confirmed === 1 && !only.findings.length, only.coverage)
-
   if (failures.length) { console.error(failures.join('\n')); process.exit(1) }
   console.log('ok')
 }

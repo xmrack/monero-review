@@ -151,7 +151,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["profile", "units", "cells", "failedCells", "angles", "candidates", "confirmed",
-                       "published", "fixedOnMaster", "merged", "preExisting", "refuted", "unverified", "unaccounted",
+                       "published", "fixedOnMaster", "merged", "refuted", "unverified", "unaccounted",
                        "deferred", "drift", "driftPublished", "comments", "prior", "privacy", "funds"],
           "properties": {
             "profile": {"enum": ["standard", "deep"]},
@@ -164,7 +164,6 @@
             "published": {"$ref": "#/$defs/count"},
             "fixedOnMaster": {"$ref": "#/$defs/count"},
             "merged": {"$ref": "#/$defs/count"},
-            "preExisting": {"$ref": "#/$defs/count"},
             "refuted": {"$ref": "#/$defs/count"},
             "unverified": {"$ref": "#/$defs/count"},
             "unaccounted": {"$ref": "#/$defs/count"},

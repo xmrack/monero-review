@@ -51,7 +51,7 @@ def report(**over):
     r["fixedOnMaster"] = []
     r["disclosure"] = "none"
     r["earlier"][1]["settles"] = "published as F3"
-    r["stamp"].update(fixedOnMaster=0, confirmed=5, candidates=6, privacy=2, funds=1)
+    r["stamp"].update(fixedOnMaster=0, confirmed=4, candidates=5, privacy=2, funds=1)
     r.update(over)
     return r
 
@@ -132,8 +132,7 @@ def copies():
     check("no corrections and no marker", "workflow-updates" not in public and "disclosure" not in public)
     s, headings = stamp(public), len(re.findall(r"^### \[", public, re.MULTILINE))
     check("the stamp adds up", s["confirmed"] + s["refuted"] + s["unverified"] == s["candidates"]
-          and s["published"] + s["fixedOnMaster"] + s["merged"] + s["preExisting"] == s["confirmed"]
-          and s["published"] == headings == 2 and s["preExisting"] == 1)
+          and s["published"] + s["fixedOnMaster"] + s["merged"] == s["confirmed"] and s["published"] == headings == 2)
     c.write("labels.md", public)
     got = c.run("labels.py", c.path("labels.md")).stdout.split()
     check("the copy's labels", "high" not in got and {"medium", "low"} <= set(got))
@@ -238,7 +237,7 @@ def routes():
     check("a merged pull request's HIGH is split", merged.copy("prepare") == 0 and merged.clear() == 0
           and merged.route() == "route=split")
     fixed = Case(report(fixedOnMaster=[dict(base.REPORT["fixedOnMaster"][0], title=f"{TOKEN} stale")],
-                        stamp=dict(report()["stamp"], fixedOnMaster=1, confirmed=6, candidates=7)),
+                        stamp=dict(report()["stamp"], fixedOnMaster=1, confirmed=5, candidates=6)),
                  private=("F1", f"{TOKEN} stale"), state="merged")
     check("a HIGH fixed on master is withheld too", fixed.copy("prepare") == 0 and fixed.clear() == 0
           and TOKEN not in fixed.read("split/public.md") and f"{TOKEN} stale" in fixed.read("split/withheld.md")
@@ -282,7 +281,7 @@ def long_report():
                           defect=f"Frame {i}. " * 150) for i in range(60)]
     r["checkedClear"] = [f"check {i} " + "y" * 700 for i in range(80)]
     r["coverage"]["areas"] = [{"area": f"area {i}", "files": "z" * 1400, "readFor": "bounds"} for i in range(60)]
-    r["stamp"].update(published=60, confirmed=63, candidates=64)
+    r["stamp"].update(published=60, confirmed=62, candidates=63)
     return rr.render(r)
 
 

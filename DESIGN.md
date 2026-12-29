@@ -142,9 +142,9 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
   separately. Dead readers or dead panels both yield a report with no
   findings, which `labels.py` would publish as a clean review, retiring the
   pull request. The harness refuses on failed cells, unverified panels, or
-  broken identities. `published + fixedOnMaster + merged + preExisting =
-  confirmed` makes the merge stage auditable. `deferred` stamps only unclaimed
-  observations because the harness publishes that number as never settled.
+  broken identities. `published + fixedOnMaster + merged = confirmed` makes
+  the merge stage auditable. `deferred` stamps only unclaimed observations
+  because the harness publishes that number as never settled.
 - A failed run returns `none` and no `review.md` is written: a report
   explaining the failure has no severity heading and would be filed as a clean
   review.
@@ -199,21 +199,19 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
 - Provenance used to be a fourth requirement. On PR 11196 the fleet traced an
   unauthenticated cross-site `GET` reaching `/stop_daemon` on a default daemon
   and published nothing because the exposure predated the change (also false:
-  the unguarded line was the PR's). So they were published with the label.
-- That filled reports with old bugs. In December 2026 they went from about a
-  quarter of all findings to more than half, and reviews of different pull
-  requests repeated them. A review is about its pull request, so a confirmed
-  `pre-existing` finding below `REPORTED_WHEN_OLD` (HIGH) is now left out. At
-  CRITICAL and HIGH it is a live bug and is filed privately.
-- PR 11196 is why they leave in code, after the panel, and not by asking the
-  researcher to filter: below HIGH, `pre-existing` needs every confirming
-  verifier, and a researcher who cannot tell is told to propose. The verifiers
-  still never vote on it. `preExisting` in the stamp counts them.
-- An incomplete fix sits in untouched code, so the label would drop it. It goes
-  in `commentDiscrepancy` against the claim it breaks. Old comments that were
-  already wrong are out of that section, or it would refill with old issues.
-- `prior_findings.py` does not hand over a MEDIUM or LOW finding marked `not
-  introduced by this pull request`, so a re-review stops paying to read them.
+  the unguarded line was the PR's). Pre-existing candidates were the largest
+  group of dismissals. Now they are published with the label.
+- In December 2026, with a model change and the same brief, they grew from about
+  a quarter of all findings to more than half. The brief said an old weakness
+  counted as much as one the change made, and that the untouched sibling was the
+  finding. It now sends researchers to what the change did, and takes an older
+  one when they come across it. A stricter version ran for a day: the brief said
+  not to propose one below HIGH, and code dropped any that got through. Its first
+  five public reviews had none to drop, so the brief alone steers this.
+- The change's own findings are listed first. An older one below HIGH comes
+  after them, and `prior_findings.py` does not hand it to the next review.
+- `commentDiscrepancy` takes only what the change says or made wrong, and a fix
+  the change claims and does not finish.
 - `fix` is required from the researcher because, when absent, the Lead
   invented "validate the length". The panel never sees the fix: a plausible
   remedy is a cue that the finding must be real.
