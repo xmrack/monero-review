@@ -577,10 +577,22 @@ compromised device could redirect funds there.
 by hardware wallet" when `key_on_device()`; the GUI disabled the button. The
 release-build device-response acceptance is unchanged.
 
-**A PR reintroduces this if it** adds an entry point that signs an unsigned
-set without a `key_on_device()` refusal. Grep both strings ("command not
-supported by HW wallet", "Command not supported by hardware wallet") and
-`key_on_device()` to list entry points.
+`wallet2::sign_tx` (`src/wallet/wallet2.cpp`) also ends with
+`sanity_check_pending_tx_set(txs, false, ...)` (redacted=false), whose
+`validate_tx_outs` (`src/wallet/pending_tx_validation.cpp`) recomputes each
+one-time address, view tag, encrypted amount and commitment with
+`hw::core::device_default().generate_output_ephemeral_keys` and throws on a
+mismatch ("failed reproducing onetime address"). So an entry point that
+reaches `sign_tx` without a `key_on_device()` refusal no longer lets a device
+redirect outputs; the missing refusal is a consistency gap with
+`UnsignedTransactionImpl::sign`.
+
+**A PR reintroduces this if it** adds a signing path that skips that
+`sanity_check_pending_tx_set` call (or weakens `validate_tx_outs`) and lacks
+a `key_on_device()` refusal. Grep both strings ("command not supported by HW
+wallet", "Command not supported by hardware wallet") and `key_on_device()` to
+list entry points, and `sanity_check_pending_tx_set` in `wallet2.cpp` to see
+which of them run the output check.
 
 ### Trezor host trusts device responses (2026, zkao)
 
