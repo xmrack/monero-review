@@ -608,6 +608,16 @@ handshake or a successful **back-ping** proving the advertised port accepts
 connections and returns the same peer id. `last_seen` from a remote peer is
 never trusted — `sanitize_peerlist` zeroes it.
 
+**The address is verified; the stored peer id is not always.**
+`node_server::gray_peerlist_housekeeping` promotes a gray entry with
+`set_peer_just_seen(pe.id, ...)`, where `pe.id` is the id a third party
+gossiped. It is never compared with the id the responder presented:
+`do_handshake_with_peer` sets `pi` only when `just_take_peerlist` is false,
+and `check_connection_and_handshake_with_peer` discards `pi`
+(`src/p2p/net_node.inl`). `nodetool::sanitize_peerlist`
+(`src/p2p/net_peerlist.cpp`) does not check `id` either. `is_peer_used` later
+trusts the stored id, including in its test for the node's own id.
+
 **Lock order inside the node:** `m_host_fails_score_lock` →
 `m_blocked_hosts_lock` → `m_peerlist_lock`. No comment states it; it is the
 order the code takes them (`add_host_fail` → `block_host`;
