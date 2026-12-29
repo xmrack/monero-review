@@ -642,7 +642,13 @@ order the code takes them (`add_host_fail` → `block_host`;
   `net::error::unsupported_address` for anything hostname-shaped, and callers
   treat that specific error as "try DNS". `get_tcp_endpoint` returns the same
   error for a valid `.onion` or `.i2p` address, so such a caller must refuse
-  those names itself, as `socks::endpoint::get` does.
+  those names itself, as `socks::endpoint::get` does. Callers of
+  `get_network_address` have the same duty for near-miss hidden-service names:
+  a trailing dot or slash (`x.onion.`, `x.i2p/`) or two or more colons
+  (`x.onion:18083:0`) also returns `unsupported_address` (see
+  `get_network_address_host_and_port`). `socks::endpoint::get` refuses them;
+  `append_net_address` (`src/p2p/net_node.inl`) has no name check, so peer
+  options in those forms go to the system resolver.
 
 ---
 
