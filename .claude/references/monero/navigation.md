@@ -117,9 +117,10 @@ See the three-regime table in `flows.md` — the answer is not uniform.
 ```
 rg -n 'P2P_COMMANDS_POOL_BASE' src/p2p/p2p_protocol_defs.h
 rg -n 'BC_COMMANDS_POOL_BASE' src/cryptonote_protocol/cryptonote_protocol_defs.h
-rg -n -A1 'case (nodetool|cryptonote)::' src/cryptonote_basic/connection_context.cpp
+rg -n -A50 'get_command_max_bytes' src/cryptonote_basic/connection_context.h
 ```
-The caps are `cryptonote_connection_context::get_max_bytes`, enforced in
+The caps are `cryptonote::get_command_max_bytes`, called through
+`cryptonote_connection_context::get_max_bytes` and enforced in
 `contrib/epee/include/net/levin_protocol_handler_async.h`; an ID not listed
 there gets `SIZE_MAX`.
 

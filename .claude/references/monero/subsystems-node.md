@@ -212,7 +212,8 @@ address encode/decode.
 **Node-local, not consensus:** `miner.cpp` (about a quarter of the
 directory's `.cpp` lines — `wc -l src/cryptonote_basic/*.cpp`; mining is not
 verification), `print_money`,
-`connection_context.cpp` (the per-command P2P byte caps).
+`get_command_max_bytes` in `connection_context.h` (the per-command P2P byte
+caps).
 
 **Key functions.** `parse_and_validate_tx_from_blob` is the main untrusted
 entry, and the chain is `passes_max_size_check` → `serialization::serialize`
@@ -515,13 +516,26 @@ or a transaction", plus the reverse.
 2000: `NEW_BLOCK` 2001, `NEW_TRANSACTIONS` 2002, `REQUEST_GET_OBJECTS` 2003,
 `RESPONSE_GET_OBJECTS` 2004, `REQUEST_CHAIN` 2006, `RESPONSE_CHAIN_ENTRY`
 2007, `NEW_FLUFFY_BLOCK` 2008, `REQUEST_FLUFFY_MISSING_TX` 2009,
-`GET_TXPOOL_COMPLEMENT` 2010. **2005 is unallocated** — counting structs gives
-the wrong id.
+`GET_TXPOOL_COMPLEMENT` 2010, `NOTIFY_TX_POOL_HASH` 2011,
+`NOTIFY_REQUEST_TX_POOL_TXS` 2012. **2005 is unallocated** — counting structs
+gives the wrong id; list them with
+`git grep -n BC_COMMANDS_POOL_BASE -- src/cryptonote_protocol/cryptonote_protocol_defs.h`.
+The last two are tx relay v2: a peer announces transaction hashes
+(`handle_notify_tx_pool_hash`), `request_manager` decides which peer to ask,
+and the request names the transactions by hash with a nonce
+(`handle_request_tx_pool_txs`).
 
 **The handler** is `cryptonote_protocol_handler.inl`, the real
 implementation. `cryptonote_protocol_handler-base.cpp` contains just a
 vestigial network-throttle base class (the directory's other `.cpp` files are
-`block_queue.cpp` and `levin_notify.cpp`). `block_entry_utils.h` holds
+`block_queue.cpp`, `levin_notify.cpp` and `request_manager.cpp`; check with
+`git ls-files src/cryptonote_protocol`). Class `request_manager`
+(`request_manager.h`, containers in `txrequestqueue.h`) schedules tx relay v2
+requests: which peer announced which transaction hash, which requests are in
+flight, and which peers miss too many. One recursive mutex, its `m_mutex`,
+guards all of it, and every P2P thread that handles transactions or adds a
+block takes it (`grep -n m_request_manager cryptonote_protocol_handler.inl`).
+`block_entry_utils.h` holds
 `make_pool_supplement_from_block_entry`, which turns the transaction blobs
 in a `block_complete_entry` into a `pool_supplement` (count checked against
 the block's tx hashes, pruned blobs only when allowed, `max_size_check`
@@ -534,8 +548,8 @@ duplicate tx hashes and passes `allow_pruned = blk_entry.pruned`.
 blocks.
 
 **Invariants.** Every `NOTIFY_` id needs an entry in **three** places: the
-struct's `ID`, `cryptonote_connection_context::get_max_bytes`, and the
-`BEGIN_INVOKE_MAP2` table. A missing map entry logs "Unknown command" and
+struct's `ID`, `cryptonote::get_command_max_bytes` (`connection_context.h`),
+and the `BEGIN_INVOKE_MAP2` table. A missing map entry logs "Unknown command" and
 returns `LEVIN_OK` for notifies — a silent no-op. `m_sync_lock` is **always**
 taken with `try_to_lock`, at every site (`grep -n m_sync_lock
 cryptonote_protocol_handler.inl`). Nothing under
@@ -544,8 +558,10 @@ the comment says so.
 
 **Traps.**
 
-- **The nine handlers have no callers grep will find** — they are reached
-  through `HANDLE_NOTIFY_T2` (the one exception is
+- **The notify handlers have no callers grep will find** — they are reached
+  through `HANDLE_NOTIFY_T2`; list them with
+  `git grep -n HANDLE_NOTIFY_T2 -- src/cryptonote_protocol/cryptonote_protocol_handler.h`
+  (the one exception is
   `handle_notify_new_fluffy_block`, called from `handle_notify_new_block`).
 - **`NOTIFY_NEW_BLOCK` has no independent implementation**: it converts to a
   fluffy request and tail-calls the fluffy handler. The two commands carry

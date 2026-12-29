@@ -235,7 +235,8 @@ serialisation that already exists.
 
 Look at loops and allocations driven by peer or RPC input: transaction and
 block sizes, object request counts, output and key image counts, the pool's
-weight limit, and verification cost per byte.
+weight limit, verification cost per byte, and the tx relay v2 state peers grow
+by announcing hashes (`request_manager`; see `txpool-relay`).
 
 Ask what one unauthenticated request costs this node in memory, CPU or disk,
 and whether the existing caps bound it. Verification that is expensive and
@@ -268,7 +269,13 @@ widens what untrusted pull requests can do with the project's secrets.
 
 Look at `tx_memory_pool::add_tx` and its eviction, `have_tx_keyimges_as_spent`,
 the `relay_method` states, and Dandelion++ in `levin_notify.cpp` (stem
-routing, the embargo timer, `CRYPTONOTE_DANDELIONPP_*`).
+routing, the embargo timer, `CRYPTONOTE_DANDELIONPP_*`). Look also at the tx
+relay v2 request scheduler, `request_manager`
+(`src/cryptonote_protocol/request_manager.cpp`), called from
+`handle_notify_tx_pool_hash`, `handle_notify_new_transactions` and
+`check_tx_request_queue` in `cryptonote_protocol_handler.inl`. Peers drive it
+with hash announcements, reply nonces and timeouts, and it decides who is
+asked for a transaction.
 
 Ask whether the pool can hold two transactions spending one key image, keep a
 transaction the chain has made invalid, or be pushed to evict honest ones.
@@ -301,7 +308,9 @@ wallet builds a transaction the pool rejects or that stands out by its fee.
 
 Look at `peerlist_manager` (white, gray and anchor lists),
 `block_host` and `is_host_blocked`, `is_remote_host_allowed`,
-`get_seed_nodes`, and connection limits in `net_node.inl`.
+`get_seed_nodes`, connection limits in `net_node.inl`, and `request_manager`
+(see `txpool-relay`), which decides which peers are dropped for missing
+transaction requests.
 
 Ask whether one attacker can fill the lists or every outgoing slot, avoid a
 ban (a different port, IPv6 neighbours, a subnet), or get honest peers banned.
