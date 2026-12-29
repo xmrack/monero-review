@@ -321,7 +321,10 @@ per-peer sync state into a structure shared across connections.
 **Mechanism.** Block transactions entered the pool as `relay_method::block`,
 for which `tx_memory_pool::add_tx` skips the fee, `MAX_TX_EXTRA_SIZE` and
 unlock-time rules and keeps a transaction whose input check fails, and
-`tx_memory_pool::prune` never evicts it; only `remove_stale` does, after
+`tx_memory_pool::prune` never evicts it; only
+`tx_memory_pool::remove_stuck_transactions`
+(`src/cryptonote_core/tx_pool.cpp`, called from `tx_memory_pool::on_idle`)
+does, once `tx_age` exceeds
 `CRYPTONOTE_MEMPOOL_TX_FROM_ALT_BLOCK_LIVETIME` (a week). PoW was checked
 after insertion, so a block without valid PoW could plant a week of junk.
 

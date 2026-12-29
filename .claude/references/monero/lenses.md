@@ -380,7 +380,10 @@ For each defect and each guard the diff adds, check the siblings:
   reaching `core::handle_incoming_tx` with different `relay_method` values,
   plus transactions arriving inside a block (`kept_by_block`).
 - **Blocks:** `handle_notify_new_block`, `handle_notify_new_fluffy_block`,
-  the RPC `on_submitblock` and ZMQ `SubmitBlock`, and `blockchain_import`.
+  the RPC `on_submitblock`, and `blockchain_import`. ZMQ `SubmitBlock` is not
+  a live intake path: its `DaemonHandler::handle` overload
+  (`src/rpc/daemon_handler.cpp`) is a stub that always fails with "RPC method
+  not yet implemented."
 - **Daemon RPC:** the JSON handlers, their binary twins (`on_get_outs` and
   `on_get_outs_bin`, `get_blocks.bin`) and the ZMQ `DaemonHandler::handle`
   overloads, each with its own restricted check.
