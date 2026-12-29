@@ -533,6 +533,15 @@ forces it, so a candidate that only restates the link is not new. A candidate
 is new if it sends the address to another zone, or puts real sync data back on
 an outbound Tor or I2P connection (`is_anonymous_outbound`).
 
+The same two disclosures apply with `--i2p-sam`, where the operator does not
+have to ask for inbound: it is on unless the third field, `max_in_connections`,
+is 0 (`i2p_sam_config` in `src/p2p/net_node.h` defaults it to -1; parsed by
+`get_i2p_sam_config` in `src/p2p/net_node.cpp`). The inbound session stores the
+node's persistent `.b32.i2p` address as the zone's own: the lambda that
+`node_server::handle_command_line` (`src/p2p/net_node.inl`) gives to
+`set_destination_handler` calls `set_our_address`. `handle_timed_sync` then
+inserts `get_our_address()` when `outgoing_to_same_zone` is true.
+
 ---
 
 None of this means "do not report". It means the report must name the guard you
