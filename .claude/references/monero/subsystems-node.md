@@ -432,12 +432,31 @@ and an atomic counter.
 
 **Pruning** (`src/common/pruning.{h,cpp}`): stripe arithmetic over a seed.
 `prune_worker` only ever deletes from `m_txs_prunable` and
-`m_txs_prunable_tip`; v1 transactions are never pruned and tip blocks
-(`CRYPTONOTE_PRUNING_TIP_BLOCKS` = 5500) are never pruned. Pruned block sync
+`m_txs_prunable_tip`; it never prunes v1 transactions or tip blocks
+(`CRYPTONOTE_PRUNING_TIP_BLOCKS` = 5500). **The tip guarantee is
+`prune_worker`'s only**, see the next paragraph. Pruned block sync
 (`--sync-pruned-blocks`) starts at `HF_VERSION_DYNAMIC_FEE` (the RingCT fork),
 and `get_pruned_transaction_weight` (`cryptonote_format_utils.cpp`)
 reconstructs weight for every type from `RCTTypeFull` to
-`RCTTypeBulletproofPlus`, Borromean included.
+`RCTTypeBulletproofPlus`, Borromean included. It also needs the range to lie
+inside the compiled block-hash area
+(`Blockchain::is_within_compiled_block_hash_area`), a local pruning seed, and
+a prevalidated weight in `m_blocks_hash_check` for each block
+(`Blockchain::has_block_weights`); see `should_ask_for_pruned_data` in
+`cryptonote_protocol_handler.inl`. With `--fast-block-sync=0`,
+`Blockchain::load_compiled_in_block_hashes` returns early on `!m_fast_sync`,
+`m_blocks_hash_of_hashes` stays empty, and the node never requests or accepts
+a pruned block.
+
+**Pruned sync can leave the node's own tip pruned.** A block received pruned
+is stored with a zero-length `txs_prunable` record
+(`BlockchainLMDB::add_transaction_data` writes `blob.size() - unprunable_size`
+bytes even when that is 0), including blocks in the last 5500 of the node's
+current height: `should_ask_for_pruned_data` never reads the local chain
+height. While syncing, `get_payload_sync_data` (same file) advertises that
+height and the pruning seed, so peers treat those blocks as unpruned.
+`BlockchainLMDB::get_tx_blob` returns false only on `MDB_NOTFOUND`, so a
+full-data request for them gets the pruned blob back with no error.
 
 **Traps.**
 
