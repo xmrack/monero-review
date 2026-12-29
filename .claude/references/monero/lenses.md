@@ -289,9 +289,19 @@ arithmetic.
 
 ## fee-and-weight
 
-Look at `Blockchain::check_fee`, `get_dynamic_base_fee`, `check_block_weight`,
-the long-term weight median, `get_transaction_weight` and the bulletproof
+Look at `Blockchain::check_fee`, `get_dynamic_base_fee`, the block-weight
+cap, the long-term weight median, `get_transaction_weight` and the bulletproof
 clawback, and the wallet's fee estimate in `wallet2`.
+
+The block-weight cap is in `get_block_reward`
+(`src/cryptonote_basic/cryptonote_basic_impl.cpp`), which fails when
+`current_block_weight > 2 * median_weight`. `Blockchain::validate_miner_transaction`
+(`src/cryptonote_core/blockchain.cpp`) calls it with
+`m_current_block_cumul_weight_median` from v12 and with the raw 100-block
+median before v12. There is no `check_block_weight`
+(`git grep -n check_block_weight -- src` finds only `check_block_weights`), and
+`Blockchain::check_block_weights` only compares pruned sync entries against
+`m_blocks_hash_check`; it is not a consensus weight limit.
 
 Ask whether the weight the daemon charges matches the bytes and verification
 cost, whether the median can be pushed by an attacker cheaply, and whether a
@@ -380,7 +390,12 @@ For each defect and each guard the diff adds, check the siblings:
   reaching `core::handle_incoming_tx` with different `relay_method` values,
   plus transactions arriving inside a block (`kept_by_block`).
 - **Blocks:** `handle_notify_new_block`, `handle_notify_new_fluffy_block`,
-  the RPC `on_submitblock` and ZMQ `SubmitBlock`, and `blockchain_import`.
+  the RPC `on_submitblock` (also reached through `on_generateblocks`), and
+  `blockchain_import`. ZMQ `SubmitBlock` is not a sibling: its handler,
+  `DaemonHandler::handle(const SubmitBlock::Request&, SubmitBlock::Response&)`
+  in `src/rpc/daemon_handler.cpp`, does no block processing and only sets
+  `STATUS_FAILED` with "RPC method not yet implemented.", so it needs no size
+  gate or restricted check of its own.
 - **Daemon RPC:** the JSON handlers, their binary twins (`on_get_outs` and
   `on_get_outs_bin`, `get_blocks.bin`) and the ZMQ `DaemonHandler::handle`
   overloads, each with its own restricted check.
