@@ -526,8 +526,13 @@ reuses a tag or omits one.
 v1 challenge `Hs(msg || D || X || Y)` binds neither `R`, `A` nor `B`; v2 adds
 `HASH_KEY_TXPROOF_V2`, `R`, `A`, `B`. The wallet still accepts v1 proofs.
 `check_tx_proof` checks only that its points decode, with no identity or
-subgroup check; wallet callers pass torsion-cleared keys
-(`crypto::pubkey_clear_torsion`).
+subgroup check. `wallet2::check_tx_proof` (`src/wallet/wallet2.cpp`) passes it
+torsion-cleared transaction public keys for inbound proofs only. For an
+outbound proof (`OutProofV1`, `OutProofV2`) it passes the keys from `tx_extra`
+without clearing torsion:
+`is_out ? pub_key_field.pub_key : crypto::pubkey_clear_torsion(pub_key_field.pub_key)`,
+and the loop that clears `additional_tx_pub_keys` runs only under
+`if (!is_out)`.
 
 **A PR is risky here if it** extends v1 acceptance, adds a DLEQ-style proof
 without statement and context in the challenge, or uses `check_tx_proof` on a
