@@ -6,7 +6,7 @@ reaches and that the diff does not show. None of it lowers the bar: a
 candidate still needs the input, the operation and the missing guard, each
 cited.
 
-Checked against master `3a81cc80b` (2026-12-28). Claims marked "branch" are
+Checked against master `e76db0053` (2026-12-29). Claims marked "branch" are
 about `fcmp++-stage` at `01a30a80a` (2026-12-12). When the tree disagrees with
 this file, the tree wins and the disagreement is a `referenceUpdates` entry.
 
@@ -317,6 +317,8 @@ before you file one.
 - **The wallet's real concurrency is in `src/wallet/api/`.** `WalletImpl` has
   a refresh thread beside the caller's threads. `simplewallet` and
   `monero-wallet-rpc` serialize most of theirs.
+- **`m_blockchain_lock` lets readers run together.** A write under `RLOCK`
+  needs another lock, and a path from `RLOCK` to an exclusive lock throws.
 - **`m_invalid_blocks` and the difficulty cache have their own locks**, and
   some readers do not hold `m_blockchain_lock`.
 

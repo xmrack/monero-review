@@ -2,7 +2,7 @@
 
 > Nothing in this resource is intended to express any opinions for any audit firms. Please review their source documents for their own words. Summaries here may not fully cover the nuances of their opinions and observations.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 What past audits and papers require of the cryptography on master, where each
 obligation is met, and which findings are already fixed. It covers key images,

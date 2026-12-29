@@ -4,7 +4,7 @@ The structural facts that prevent a category error: which binary carries the
 code, which parser reads the bytes, whose code it is, and whether a node's
 verdict depends on it.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 ## What ships
 

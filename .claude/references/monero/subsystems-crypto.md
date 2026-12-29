@@ -9,7 +9,7 @@ interpreter and JIT, hardware and software AES, C++ and Rust. Every path must
 give the same bytes, or nodes split and wallets miss funds. So ask first
 whether all the paths still agree, then whether the changed one is right.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 ---
 

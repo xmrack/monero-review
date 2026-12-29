@@ -6,7 +6,7 @@ Real bugs that shipped in `monero-project/monero`, and a few from adjacent
 projects. Each entry leads with the guard a pull request could remove. Then it
 says what broke without it, and which diff shape brings it back.
 
-Checked against master `3a81cc80b` (2026-12-28). Where the tree disagrees with
+Checked against master `e76db0053` (2026-12-29). Where the tree disagrees with
 this file, the tree wins.
 
 ## Three patterns that recur

@@ -6,7 +6,7 @@ open, what a failure undoes, and what a second path skips. Read the flow that
 covers the diff before you form a theory. A local-looking change affects
 whatever comes after it in the list.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 On master these flows verify CLSAG/RingCT only. The FCMP++ verifiers
 (`rct::batchVerifyFcmpPpProofs`, `fcmp_pp::verify`) have only test callers. A
@@ -221,6 +221,7 @@ RPC (step 4), ZMQ RPC (`DaemonHandler::handleTxBlob`, which never runs
 12. **`tx_memory_pool::get_block_template_backlog`** picks transactions by
     fee. `is_transaction_ready_to_go` runs `ver_non_input_consensus` again if
     the entry was not verified at the current fork, then `check_tx_inputs`.
+    The list is empty when `expected_tip` is not the current tip.
     - The category is `legacy`, or `broadcasted` when `include_sensitive` is
       false. A stem transaction is mined only with `m_mine_stem_txes`, which
       `core::init` sets only for `FAKECHAIN`.
@@ -301,7 +302,7 @@ control. All steps are in `src/wallet/wallet2.cpp`.
 Spend detection is a local lookup in `m_key_images`. Only `rescan_spent` asks
 the node, and it sends the wallet's key images.
 
-**What the wallet takes on trust from the daemon, and cannot check:**
+**What the wallet takes on trust from the daemon, and does not check:**
 
 - `m_global_output_index`, copied from `res.output_indices`. Only the count is
   checked. Spending uses it to build ring offsets. Scanning uses it to match
@@ -313,7 +314,8 @@ the node, and it sends the wallet's key images.
 - **The pairing of a served tx blob with the block's `tx_hashes` entry.** The
   txid on a `transfer_details` comes from the block, the contents come from a
   separate blob, and nothing checks that they match. `scan_tx` does recompute
-  the txid.
+  the txid. For v2 and later, refresh has what it needs too: a pruned
+  `/getblocks.bin` reply carries `tx_blob_entry::prunable_hash`.
 
 **Traps.**
 

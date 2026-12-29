@@ -4,7 +4,7 @@ Two dimensions where a wrong assumption produces a confident, wrong
 conclusion. Read part 1 before you judge a failure path. Read part 2 before
 you call anything a race or a deadlock.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 ---
 
@@ -268,6 +268,22 @@ one thread is intended**, so that alone is not a finding.
 type (`m_used_stripe_peers_mutex` in `net_node.h` and `m_sync_lock` are
 plain).
 
+## `m_blockchain_lock` is a shared lock
+
+`Blockchain::m_blockchain_lock` is a `tools::recursive_shared_mutex`
+(`src/common/recursive_shared_mutex.h`). `RLOCK` takes it shared. `RWLOCK`,
+`CRITICAL_REGION_*` and `Blockchain::lock` take it exclusive.
+
+- **Shared then exclusive on one thread throws** `std::runtime_error`
+  ("upgrading shared to exclusive is not supported"). Every other nesting is
+  allowed. So an `RLOCK` function that reaches an exclusive one, or a pool
+  function that locks the `Blockchain` object, is a finding.
+- **Readers run at the same time.** A function under `RLOCK` that writes a
+  member, even a `mutable` cache, needs another lock.
+- **Ownership is per thread, and a waiting writer blocks new readers.** A
+  thread that holds it shared can deadlock if it waits for a pool job that
+  also takes it.
+
 ## epee networking: strands and `m_state.lock`
 
 Each connection has **two** strands, and they do not exclude each other.
@@ -362,6 +378,13 @@ on a worker" about reentrancy, thread-local state or LMDB transactions.
   `prevent_new_txns()` and `allow_new_txns()` leaves the gate set, and every
   later transaction spins forever. `do_resize` and `lmdb_resized` both have a
   `throw0` in that window.
+- **That barrier covers only threads counted in `num_active_txns`.**
+  - `lmdb_resized` runs when another process grew the file. It waits at the
+    gate while its caller is still counted, so two threads that both get
+    `MDB_MAP_RESIZED` wait for each other.
+  - `need_resize`, `do_resize` and `sync` read the mapped meta page with no
+    count. `m_synchronization_lock` keeps `do_resize` apart from
+    `store_blockchain`, but `lmdb_resized` does not take it.
 - **Waiting for `m_blockchain_lock` inside a read transaction can deadlock.**
   `prepare_handle_incoming_blocks` holds the lock while `batch_start` resizes.
   Look for a `for_blocks_range` or `for_all_*` callback that calls a locking

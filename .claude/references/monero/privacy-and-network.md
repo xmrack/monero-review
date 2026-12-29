@@ -6,7 +6,7 @@ Who can observe a Monero user, how much each observer gains today, and which
 code limits it. Read the `privacy` section of `lenses.md` and the adversary
 table in `trust-boundaries.md` first.
 
-Checked against master `3a81cc80b` (2026-12-28). When the tree disagrees, the
+Checked against master `e76db0053` (2026-12-29). When the tree disagrees, the
 tree wins. Paper numbers are the authors' own and describe the release they
 studied. Where master differs, this file says so.
 
@@ -200,9 +200,12 @@ removes ring statistics, but not fee, shape, `tx_extra` or network leaks.
   claims to be behind. That data can link a hidden service to its clearnet
   connections.
 - **Own hidden address.** `handle_timed_sync` shares it only on an outbound
-  connection in the same zone. It goes in at a random position with
-  `last_seen` 0, once per connection. `docs/ANONYMITY_NETWORKS.md` documents
-  this under "Inbound Connections", so the sharing itself is not a finding.
+  connection in the same zone, only once the node is synchronized
+  (`delay_peerlist`; `--no-sync` skips that wait), and only in a reply that
+  already holds an entry for a third host. It goes in at a random position
+  with `last_seen` and `pruning_seed` 0, once per connection.
+  `docs/ANONYMITY_NETWORKS.md` documents this under "Inbound Connections", so
+  the sharing itself is not a finding.
 - **Message timing as a covert channel.** ProxyMark watermarks circuits with
   the rate of timed syncs and other requests. The handlers do not limit it.
 - **Stem transactions seen where they should not be**: a pool listing, a ZMQ
@@ -341,7 +344,7 @@ covers each relay method for public and private zones.
 - **Filling.** While fewer than `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of
   outbound slots are in use, `connections_maker` tries anchors, then white,
   then gray. Above that share it tries gray before white. While a pruning
-  stripe is needed, the first order applies to every slot.
+  stripe is needed, the first order applies to every slot, in every zone.
 - **Seeds.** `get_seed_nodes` returns hardcoded addresses per zone, and there
   is no DNS seed discovery. Seeds are used when the white list is empty or
   nothing connects. `connect_to_seed` skips banned and recently failed seeds.
@@ -350,13 +353,21 @@ covers each relay method for public and private zones.
   per host. On the public zone it then shuffles and keeps one per IPv4 /24 or
   IPv6 /32. It skips groups that any current connection uses, inbound ones
   included. If nothing remains, it retries without the subnet filter.
+- **Stripe filter, public zone only.** It skips an entry whose nonzero
+  `pruning_seed` is not on the stripe from `get_next_needed_pruning_stripe`.
+  That function counts connected peers, inbound ones included, by the seed
+  they claim.
 - **Final pick.** White candidates are sorted by our own `last_seen`, cut to
   the newest 20, and picked with a bias to the newest. Gray is uniform.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced outbound peer.
+  syncing, it drops one synced outbound peer. Tor and I2P peers never count as
+  syncing. A peer that reports `peer_id` 0 is not counted, so one of them keeps
+  the zone below full and stops the drop.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
-  minute per zone. An inbound peer that advertises `my_port` enters the white
+  minute per zone. It takes the peer id from that handshake, but copies
+  `pruning_seed` and the RPC fields from the gossiped entry. An inbound peer
+  that advertises `my_port` enters the white
   list if it answers a ping-back. `pending_pingbacks` caps those in flight per
   host, per IPv4 /24 or IPv6 /32, and in total. There are none behind
   `--proxy`.

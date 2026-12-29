@@ -11,7 +11,7 @@ deanonymises the user directly.
 with different threat models, and a finding real in one is often unreachable
 in another. Always name the one you mean.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 No FCMP++ or Carrot code is in the wallet on master:
 `grep -rli 'fcmp\|carrot' src/wallet src/simplewallet src/device` finds

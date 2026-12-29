@@ -3,7 +3,7 @@
 What decides whether a build, CI or test change is a security finding, and
 which tests do not run where you would expect.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 # The build
 
@@ -66,7 +66,9 @@ after the download and again before extraction.
 
 - **The hash is the pin, not the URL.** A new URL with the same hash cannot
   change the content. A failed download already falls back to
-  `FALLBACK_DOWNLOAD_PATH` under the same hash.
+  `FALLBACK_DOWNLOAD_PATH` under the same hash, and a hash mismatch counts as
+  a failure. So a passing build does not show that a new hash matches the
+  upstream file. Check it against upstream's own published checksum.
 - **The hash does not cover everything that ships.** `config_opts` and the
   files under `patches/` change boost, openssl, unbound and protobuf without
   touching a hash. Review a removed `no-*` or `--disable-*` option.

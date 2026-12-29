@@ -4,7 +4,7 @@ What Monero protects, who attacks it, where their input enters the code, and
 how bad each outcome is. Name the boundary, trace the calls from it to the
 changed code, then rate the result with "Severity".
 
-Checked against master `3a81cc80b` (2026-12-28). When the tree disagrees, the
+Checked against master `e76db0053` (2026-12-29). When the tree disagrees, the
 tree wins. `navigation.md` has the symbol index commands for finding
 definitions and callers.
 
@@ -133,6 +133,13 @@ public client with valid PoW reaches full block validation through
 the digest parser (`contrib/epee/src/http_auth.cpp`) see the bytes before the
 login check and the restriction. Both are pre-authentication surface on every
 HTTP RPC server, `monero-wallet-rpc` included.
+
+**The HTTP daemon RPC bans hosts.** A failed chain lookup in `get_blocks.bin`
+or `get_hashes.bin` adds to a score (`core_rpc_server::add_host_fail`). Above
+`RPC_IP_FAILS_BEFORE_BLOCK` the host goes on the P2P block list, which every
+HTTP RPC server of the daemon uses as its filter. Loopback is not exempt, so
+clients behind one local forwarder share a ban. `--disable-rpc-ban` turns it
+off.
 
 **Who opened the interface decides whether admin reach is a finding.**
 

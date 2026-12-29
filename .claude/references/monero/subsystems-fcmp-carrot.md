@@ -4,7 +4,7 @@ What master and the integration branch hold, and the rules the integration
 must keep. Each section ends with questions to ask of a pull request that
 brings part of it to master.
 
-Checked against master `3a81cc80b` (2026-12-28). Branch claims name
+Checked against master `e76db0053` (2026-12-29). Branch claims name
 `01a30a80a` (2026-12-12), the tip of `fcmp++-stage` in
 `seraphis-migration/monero`. "On master" is about master unless it says
 otherwise. Elsewhere, headings and paragraphs carry **(branch)** or

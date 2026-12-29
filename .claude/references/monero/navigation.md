@@ -3,7 +3,7 @@
 How a search misleads you here, the recipes that beat a plain grep, and the
 names and locations that suggest the wrong thing.
 
-Every recipe was run on master `3a81cc80b` (2026-12-28). Paths are relative to
+Every recipe was run on master `e76db0053` (2026-12-29). Paths are relative to
 the Monero checkout root. The patterns are ripgrep syntax.
 
 ## Before you grep

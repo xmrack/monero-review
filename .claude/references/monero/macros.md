@@ -5,7 +5,7 @@ this", "this cannot throw" or "this field is validated". Macros generate most
 serialization, dispatch, comparison and error-exit code. Grep finds neither
 the generated names nor the hidden exits.
 
-Checked against master `3a81cc80b` (2026-12-28).
+Checked against master `e76db0053` (2026-12-29).
 
 ---
 
@@ -229,8 +229,11 @@ Local macros hide exits too:
   one of each.
 - `CRITICAL_REGION_BEGIN(x)` opens a scope that `CRITICAL_REGION_END()`
   closes. The lock ends there, not at the end of the function.
+- `RLOCK(x)` and `RWLOCK(x)` in the same file take `m_blockchain_lock` shared
+  and exclusive until the end of the scope. `errors-and-concurrency.md` has
+  the nesting rule.
 - Not every acquisition is a macro. `blockchain.cpp` also calls
-  `m_tx_pool.lock()` and `m_blockchain_lock.lock()`.
+  `m_tx_pool.lock()`.
 
 **Logging.** `MERROR`, `MWARNING`, `MINFO`, `MDEBUG` and `MTRACE` use the
 category in `MONERO_DEFAULT_LOG_CATEGORY`.

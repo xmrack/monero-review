@@ -8,7 +8,7 @@ Name the guard you checked and why it does or does not hold on the head under
 review. A refutation is not a standing fact: a pull request can remove the
 guard or add the path it says does not exist.
 
-Checked against master `3a81cc80b` (2026-12-28). Branch claims name
+Checked against master `e76db0053` (2026-12-29). Branch claims name
 `01a30a80a` (2026-12-12).
 
 ## The serializer already bounds it
@@ -501,8 +501,8 @@ peers.
 on (the default), two disclosures inside that zone are by design:
 
 - `handle_timed_sync` (`src/p2p/net_node.inl`) adds the node's hidden-service
-  address to its reply on an outbound connection in that zone. The connection
-  itself does not carry the address.
+  address to its reply on an outbound connection in that zone, once the node is
+  synchronized. The connection itself does not carry the address.
 - `handle_handshake` sends real `CORE_SYNC_DATA` to every peer that dials the
   hidden service. A dialing peer relays only to peers at or near its own
   height (`get_out_connections` in `levin_notify.cpp`), so a hidden height

@@ -10,7 +10,7 @@ across subsystems and the numeric limits on each path.
 has macro expansions. `privacy-and-network.md` has relay, zones and peer
 selection. `subsystems-wallet.md` and `subsystems-crypto.md` cover the rest.
 
-Checked against master `3a81cc80b` (2026-12-28). Claims cite a file and a
+Checked against master `e76db0053` (2026-12-29). Claims cite a file and a
 symbol, not a line number.
 
 ---
@@ -472,9 +472,13 @@ transaction hidden there.
   hash, so an out-of-range height fails closed.
 - **Pruned bodies are accepted only where asked for.**
   `should_ask_for_pruned_data` decides when we ask, and the response handler
-  evaluates it again. Without the compiled-in hashes and weights for the span
-  the answer must be no. `check_block_weights` then compares the peer's
-  weights with the prevalidated ones.
+  evaluates it again. `check_block_weights` then compares the peer's weights
+  with the prevalidated ones. The answer must be no unless the whole span:
+  - starts at or above the RingCT fork height;
+  - ends at least `CRYPTONOTE_PRUNING_TIP_BLOCKS` before the end of the
+    compiled block-hash area, which keeps the node's own tip in full;
+  - has a compiled weight for every block, and avoids the node's own stripe.
+- **One request never mixes pruned and full blocks** (`reserve_span`).
 
 **Other traps.** Relay rules are in `privacy-and-network.md` §3.
 

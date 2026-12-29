@@ -6,7 +6,7 @@ What the proofs assume of the code, what each audit found and where the code
 stands, and which apparent bugs the record already answers (§4). What is live,
 staged or branch-only is in `subsystems-fcmp-carrot.md`, "On master".
 
-Checked against master `3a81cc80b` (2026-12-28). Branch claims name
+Checked against master `e76db0053` (2026-12-29). Branch claims name
 `01a30a80a` (2026-12-12). Each code claim carries the tag of its tree:
 
 - **(master)** and **(branch)** are those two commits.
