@@ -125,17 +125,20 @@ default `HOSTS` list in `guix-build` is what is released.
 ## CI: three workflows
 
 - **`.github/workflows/build.yml`** — the matrix build; every compile job but
-  `build-docker` and `test-ubuntu` uses `BUILD_DEFAULT` (`BUILD_TESTS`, `BUILD_GUI_DEPS` and `ENABLE_FUZZ_TEST`
-  ON, `Release`), so fuzz targets are compiled but not run. `test-ubuntu` uses
-  `BUILD_DEFAULT_WITH_FCMP_INTEGRATION_ENABLED` (the same plus
-  `ENABLE_FCMP_INTEGRATION=ON`), so only Ubuntu tests run the tree code. The Debian/Ubuntu
-  jobs install a **pinned Rust toolchain** (`INSTALL_RUST`): it fetches
-  `rustup-init` 1.29.0, checks it against a hardcoded SHA-256, and installs
+  `build-docker`, `test-ubuntu` included, shares one YAML step anchored
+  `&build` (`BUILD_TESTS`, `BUILD_GUI_DEPS` and `ENABLE_FUZZ_TEST`
+  ON, `Release`), so fuzz targets are compiled but not run. `test-ubuntu` adds
+  `ENABLE_FCMP_INTEGRATION=ON` through the `EXTRA_CMAKE_FLAGS` environment
+  variable, so only Ubuntu tests run the tree code. The Debian/Ubuntu
+  jobs install a **pinned Rust toolchain** (the `&install-rust` step): it fetches
+  `rustup-init` 1.29.3, checks it against a hardcoded SHA-256, and installs
   toolchain `1.93`. The macOS, MSYS2 and Arch jobs use the platform's Rust.
   Tests run only in `test-ubuntu` (full `ctest`; on pull requests
   `core_tests` is rebuilt with `MONERO_CRYPTO_SLOW_HASH_ITER=20`) and, reduced
-  by `CTEST_EXCLUDE_SLOW`, on macOS and Windows. The Debian 12, Ubuntu 22.04
-  and Arch jobs only build.
+  by the `&reduced-tests` step, which passes its exclusions to `ctest -E`, on
+  macOS and Windows. The Debian 12, Ubuntu 22.04 and Arch jobs only build.
+  For the current step names and `rustup-init` version:
+  `git grep -nE '&build|&install-rust|&reduced-tests|EXTRA_CMAKE_FLAGS|rustup/archive' -- .github/workflows`.
 - **`.github/workflows/depends.yml`** — cross builds through
   `contrib/depends`, one job per host triple, each carrying a `rust_host`
   (`riscv64gc-unknown-linux-gnu`, `aarch64-*`, `i686-*`,
