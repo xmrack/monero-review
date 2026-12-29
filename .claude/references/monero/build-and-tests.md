@@ -117,7 +117,17 @@ binaries people actually download, so a change here changes what ships.
 Rust in the release build: `rust/cargo.sh` runs `cargo vendor --locked`
 against `src/fcmp_pp/fcmp_pp_rust/Cargo.lock` and fails if the result differs
 from `rust/config.toml`; the vendored archive is pinned by `RUST_DEPS_HASH`
-in `guix-build`. The compiler is Guix's `rust` package (not CI's version),
+in `guix-build`. Both checks run only on a cache miss: `guix-build` calls
+`cargo.sh` (and compares `RUST_DEPS_ADDED_ITEM` with `RUST_DEPS_HASH`)
+inside `if [ ! -f "${RUST_DEPS_STORE_ITEM}" ]`, i.e. only when
+`/gnu/store/${RUST_DEPS_HASH}-rust_deps-${RUST_DEPS_VERSION}.tar.gz` is
+absent. When that item is already in the store, neither the `config.toml`
+diff nor the hash comparison runs, and `libexec/build.sh` copies
+`contrib/guix/rust/config.toml` and unpacks the cached archive
+(`tar xf /rust-deps -C /rust`); nothing then compares that archive with the
+current `Cargo.lock`. A `Cargo.lock` change that does not bump
+`RUST_DEPS_HASH`/`RUST_DEPS_VERSION` can therefore build against stale
+vendored sources on a machine with the old item cached. The compiler is Guix's `rust` package (not CI's version),
 and `libexec/build.sh` builds `std` from source with `-Zbuild-std` under
 `RUSTC_BOOTSTRAP=1`. It also sets `USE_DEVICE_TREZOR_MANDATORY=1`. The
 default `HOSTS` list in `guix-build` is what is released.
