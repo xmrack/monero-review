@@ -68,7 +68,14 @@ too (multisig partial key images and `L`/`R`, received output keys and masks).
 **A PR is risky here if it** adds a caller of `check_ring_signature`,
 `check_tx_proof` or `check_signature` on an external key image or point
 without identity and subgroup checks on what that function does not check
-(`check_tx_proof` and `check_signature` check none).
+(`check_tx_proof` and `check_signature` check none). That list is identity and
+subgroup checks; separately, a point that does not decode aborts a debug
+build: `crypto_ops::check_signature` (`src/crypto/crypto.cpp`) runs a plain
+`assert(check_key(pub))`, and `crypto_ops::check_ring_signature` asserts
+`check_key` on every ring key inside its `#if !defined(NDEBUG)` loop.
+Release builds (`CMAKE_CXX_FLAGS_RELEASE` in `CMakeLists.txt` sets
+`-DNDEBUG`) return false instead. `crypto_ops::check_tx_proof` has no such
+assert.
 
 ### 1.3 Torsion in tags versus torsion in values
 
