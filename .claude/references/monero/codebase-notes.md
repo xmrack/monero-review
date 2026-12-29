@@ -164,9 +164,11 @@ missing that a refresh writer runs alongside an API reader understates it.
 
 ## Multisig
 
-`src/multisig/` and the Multisig Messaging System in `src/wallet/`
-(`message_store.cpp`, with `message_transporter.cpp` talking to PyBitmessage
-over HTTP) handle multi-party key setup and signing. The security question is usually **authentication of
+`src/multisig/` and the multisig methods of `wallet2` handle multi-party key
+setup and signing. Master removed the Multisig Messaging System and its
+PyBitmessage client
+(`git grep -n -i -E 'message_store|message_transporter|bitmessage' origin/master -- src`
+returns nothing). The security question is usually **authentication of
 configuration**, not arithmetic: can a participant, or someone impersonating
 one, alter the set of signers, their addresses, or the threshold, and would the
 other participants notice?

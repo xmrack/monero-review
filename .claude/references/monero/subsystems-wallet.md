@@ -525,10 +525,12 @@ that.
 
 ## Multisig, from the wallet side
 
-The arithmetic lives in `src/multisig/` (see `subsystems-crypto.md`). What
-lives here is the transport: `src/wallet/message_store.{h,cpp}` and
-`message_transporter.{h,cpp}` move key-exchange and signing messages between
-participants.
+The arithmetic lives in `src/multisig/` (see `subsystems-crypto.md`). There
+is no built-in message transport: participants exchange multisig messages
+outside the wallet, and `wallet2` parses the blobs they import.
+(`git grep -n -i -E 'message_store|message_transporter' origin/master -- src`
+returns nothing, and `git ls-tree --name-only origin/master src/wallet/` lists
+neither file.)
 
 The security question is almost never the arithmetic — it is
 **authentication of configuration**: whether a participant, or someone

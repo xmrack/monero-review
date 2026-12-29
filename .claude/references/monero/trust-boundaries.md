@@ -267,17 +267,19 @@ loss for whoever acts on the balance.
 ## 6. Co-signer messages — multisig and cold signing
 
 `src/multisig/`, `src/wallet/wallet2.cpp` multisig paths,
-`src/wallet/pending_tx_validation.cpp`, `src/wallet/message_store.cpp` and
-`message_transporter.cpp` (MMS), and the unsigned and signed transfer blobs a
-cold wallet exchanges
+`src/wallet/pending_tx_validation.cpp`, and the unsigned and signed transfer
+blobs a cold wallet exchanges
 
 A co-signer is a counterparty, not a colleague. Every message arriving from one
 is attacker-controlled input from the perspective of the wallet that parses it:
 key-exchange rounds (`multisig_kex_msg.cpp`, `parse_and_validate_msg`), partial
 signatures and the nonce commitments they carry, and the unsigned/signed tx
 blobs moved on a USB stick between a view-only wallet and an offline signer.
-The multisig messaging system (MMS) also takes messages over PyBitmessage: hand-parsed
-XML, double base64, then `load_t_from_json` into `transport_message`.
+Co-signer input reaches the wallet only through the key-exchange, multisig-info
+and transaction-set import paths. Master has no multisig messaging system (MMS)
+or PyBitmessage client:
+`git grep -n -i -E 'message_store|message_transporter|bitmessage' origin/master -- src`
+returns nothing.
 
 Most of the enforcement is in `src/wallet/pending_tx_validation.cpp`, not
 `wallet2.cpp`: `check_consistent_ins_outs`,

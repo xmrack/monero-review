@@ -356,9 +356,6 @@ multisig nonces are single-use, with the `memwipe` in
 `wallet2::get_multisig_k` carrying the comment "CRITICAL: a nonce may only be
 used once!".
 
-The message transport (`src/wallet/message_store.*`) is in the wallet
-directory, not here.
-
 ---
 
 ## Proof-of-work: `src/crypto/rx-slow-hash.c` and `external/randomx`
