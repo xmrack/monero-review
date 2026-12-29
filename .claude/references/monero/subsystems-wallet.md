@@ -7,14 +7,15 @@ against a remote node they do not control. The daemon is untrusted and the
 keys are in the process. Severity is high because a defect here loses funds or
 deanonymises the user directly.
 
-**"Affects the wallet" is not specific enough.** There are three consumers with
-different threat models, and a finding real in one is often
-unreachable in another. Always name the one you mean.
+**"Affects the wallet" is not specific enough.** There are three consumers
+with different threat models, and a finding real in one is often unreachable
+in another. Always name the one you mean.
 
-Verified against master `ef78ff3d` (2026-11-13).
+Checked against master `3a81cc80b` (2026-12-28).
 
-No FCMP++ or Carrot code is in the wallet on master: `grep -rli 'fcmp\|carrot' src/wallet src/simplewallet src/device`
-finds nothing. Wallet-side FCMP++/Carrot work lives off master.
+No FCMP++ or Carrot code is in the wallet on master:
+`grep -rli 'fcmp\|carrot' src/wallet src/simplewallet src/device` finds
+nothing. That work lives off master.
 
 ---
 
@@ -22,517 +23,361 @@ finds nothing. Wallet-side FCMP++/Carrot work lives off master.
 
 | | `monero-wallet-rpc` | `wallet_api` / libwallet | `monero-wallet-cli` |
 |---|---|---|---|
-| built from | `src/wallet/wallet_rpc_server.cpp` | `src/wallet/api/` | `src/simplewallet/` |
 | driver | an automated client over HTTP | a GUI or mobile app | a human at a terminal |
 | errors | JSON-RPC codes in an out-parameter | `status()` / `errorString()` | printed |
-| refresh | a 200 ms idle handler on the one RPC thread | a library-owned background thread | an idle thread under `LOCK_IDLE_SCOPE()` |
+| refresh | an idle handler on the one RPC thread | a library-owned background thread | an idle thread |
 | human in the loop | **none** | prompts are the GUI's problem | yes, prompts are real |
+| keys encrypted in memory | no | no | yes, by default |
+| `m_callback` | null | set | set |
 
-Consequences worth carrying:
-
-- Anything that **requires user interaction to trigger** may be unreachable
-  under wallet-rpc — but anything that **processes daemon responses
-  automatically** is *worse* there, because nobody is watching.
-- `wallet_api` is the only consumer with **concurrent** access to
-  `wallet2`: a background refresh runs alongside caller-driven calls. State
-  that the CLI touches serially can be touched concurrently there.
-- `wallet_api` is `EXCLUDE_FROM_ALL`, so a default build does not produce
-  it; it is built only when named as a target or pulled in by a dependent
-  (`libwallet_api_tests`, added only under `BUILD_GUI_DEPS`, default OFF).
+- A bug that needs **user interaction** may be unreachable under wallet-rpc. A
+  bug in **automatic processing of daemon responses** is worse there, because
+  nobody is watching.
+- `wallet_api` always has a refresh thread beside caller-driven calls. The CLI
+  is concurrent only in commands that skip `LOCK_IDLE_SCOPE()`, such as
+  `freeze_thaw`. Wallet-rpc is serial. `errors-and-concurrency.md`, "The
+  wallet side", lists the locks.
+- `m_callback` is null in wallet-rpc, so `wallet2` must test it before every
+  call.
 
 ---
 
 ## `src/wallet/wallet2.{h,cpp}` — the engine
 
-About 16k lines (`wc -l src/wallet/wallet2.cpp`) in one translation unit. It
-owns the account keys, a hashchain of block ids, the `m_transfers` output
-set, the payment and transfer maps, the subaddress table; it drives refresh,
-builds and signs transactions, and persists two files.
+### Files on disk
 
-**Two files, two keys.** The keys file is JSON under a password-derived
-chacha20 key; the cache file is monero binary serialization under
-`derive_cache_key(keys_key, config::HASH_KEY_WALLET_CACHE)` — deliberately not
-the same key. Both are written to a temporary file and moved into place with
-`tools::replace_file` (`store_keys_file_data`; `store_to` when saving to the
-current file), so saving to the current file is atomic. Saving to a new path
-is not: `store_to` writes the cache straight to the target and removes the old
-keys file before the cache is written. **Neither is authenticated**: chacha20
-with a random IV and no MAC; on parse failure the load paths fall back
-through legacy schemes (chacha8, and for the cache a key derived directly from
-the secret keys). Tampering is detected only by the deserializer
-failing.
+- **The keys file and the cache use different keys.** The keys file is JSON
+  under a password-derived chacha20 key. The cache key is
+  `derive_cache_key(keys_key, config::HASH_KEY_WALLET_CACHE)`.
+- **Neither file is authenticated.** There is no MAC. Beyond a parse failure,
+  `load_wallet_cache` checks only that map indices fit `m_transfers` and that
+  the cached address matches the keys.
+- **Each file is replaced atomically, but the pair is not.** `store_to` writes
+  a `.new` file and calls `tools::replace_file`. `change_password` rewrites
+  the keys file first, so a failed cache write leaves the two under different
+  passwords.
+- **Saving to a new path is not atomic at all.** `store_to` removes the old
+  keys file before it writes the new cache, and writes that cache in place.
+- **The cache is written only by the native serializer.** The Boost code loads
+  old caches (`WALLET2_BASIC_LOAD_ONLY` in
+  `src/wallet/wallet2_basic/wallet2_boost_serialization.h` enforces it). A new
+  cache field belongs in the `BEGIN_SERIALIZE_OBJECT` block of
+  `tools::wallet2` or in `wallet2_serialization.h`. A field added only to the
+  Boost code is lost at the next save.
+- `trust-boundaries.md` §8 covers the cache as attacker input, including the
+  unencrypted fallback.
 
-**Background sync makes it four files and two key hierarchies.** Three modes
--- `BackgroundSyncOff`, `BackgroundSyncReusePassword`,
-`BackgroundSyncCustomPassword`, declared in
-`src/wallet/wallet2_basic/wallet2_types.h` and re-exported in `tools::wallet2`
--- are parsed from `"off"`, `"reuse-wallet-password"` and `"custom-background-password"` by
-`background_sync_type_from_str`, which throws `std::logic_error` on anything
-else. In the custom-password mode the wallet keeps `<name>.background` and
-`<name>.background.keys` alongside the main pair
-(`wallet2::make_background_wallet_file_name`,
-`wallet2::make_background_keys_file_name` in `src/wallet/wallet2.cpp`),
-encrypted under keys derived from `m_custom_background_key` (itself
-`derive_cache_key(<password key>, HASH_KEY_BACKGROUND_KEYS_FILE)` in
-`get_custom_background_key`; the cache uses a further
-`derive_cache_key(..., HASH_KEY_BACKGROUND_CACHE)` in `wallet2::get_cache_key`),
-so the password that opens the background cache is deliberately not the wallet
-password.
+### Background sync
 
-Five things follow, and a diff can break each of them:
+With `BackgroundSyncCustomPassword` the wallet keeps `<name>.background` and
+`<name>.background.keys` beside the main pair. Their keys derive from
+`m_custom_background_key`, so the background password does not open the main
+wallet. A diff can break each of these:
 
-- **The background instance must not hold a spend key.** A separate `wallet2`
-  is built in `process_background_cache_on_open` with `m_is_background_wallet
-  = true` and `account.forget_spend_key()` (the same call is in
-  `get_keys_file_data` when writing the background keys file, and in
-  `start_background_sync` on the main account). That call is the entire
-  security property of the feature; anything that lets a background
-  instance keep or re-derive the spend key defeats it outright. It clears
-  the spend key, multisig keys and polyseed only: the monero_c seed
-  passphrase (`m_monero_c_passphrase`) is wiped by
-  `forget_monero_c_passphrase`, which `get_keys_file_data` calls for the
-  watch-only export but not for the background keys file.
-- **The background cache is untrusted input on the main wallet's open path.**
-  `process_background_cache_on_open` loads and merges it when a
-  normal wallet is opened, so "the user opened their wallet" reaches a
-  deserializer over a second, separately-encrypted file. Everything true of
-  the main cache as an attack surface is true of this one.
-- **Background-ness is inferred from the keys file.** In `wallet2::load_keys_buf`,
-  if the password key yields neither the JSON nor the v0 format, the custom
-  background key is tried and, if that parses, the wallet opens with
-  `m_is_background_wallet` and `m_background_syncing` set.
-- **Settings cannot be changed from a background wallet.**
-  `THROW_WALLET_EXCEPTION_IF(m_background_syncing || m_is_background_wallet,
-  ... "cannot change wallet settings from background wallet")` in
-  `wallet2::rewrite`.
-- **A missing background file is recreated, not treated as an error**
-  (`process_background_cache_on_open`, under "If the background wallet files
-  don't exist, recreate them"). A path that recreates on absence is a path
-  an attacker can force by deleting.
+- **The background instance must not hold a spend key.** This is the whole
+  security property of the feature. `account_base::forget_spend_key` provides
+  it in `get_keys_file_data`, `process_background_cache_on_open` and
+  `start_background_sync`.
+- **`forget_spend_key` clears only the spend key, multisig keys and
+  polyseed.** The monero_c seed passphrase needs `forget_monero_c_passphrase`,
+  which `get_keys_file_data` calls for the watch-only export but not for the
+  background keys file.
+- **`start_background_sync` also scrubs `m_cache_key`** in custom-password
+  mode, because that key opens the main cache.
+- **The background cache is untrusted input when the main wallet opens.**
+  `process_background_cache_on_open` parses that second file and replays its
+  transactions.
+- **A failed replay must not run twice.** `process_background_cache` clears
+  `first_refresh_done` before it detaches. Without that, the next open replays
+  an emptied set and drops the detached transfers. `wallet2::load` only logs
+  the failure.
+- **Background-ness is inferred from the keys file.** `load_keys_buf` tries
+  the custom background key when the password key yields neither known format.
+  Success sets `m_is_background_wallet` and `m_background_syncing`.
+- **A background wallet cannot change settings or the password.**
+  `wallet2::rewrite` and `change_password` throw.
+- **Missing background files are recreated, not reported.** Anyone who can
+  delete them can force that path.
 
-**Refresh** is traced step by step in `flows.md` §3. The load-bearing summary:
-the wallet recomputes every block id from the blob and chains `prev_id`, but
-**there is no proof-of-work check anywhere in the wallet** — chaining proves
-internal consistency of whatever the node made up. Ownership is decided purely
-by local key material, and a received amount is only accepted if the
-ECDH-decrypted `(amount, mask)` reopens the Pedersen commitment.
+### Refresh
 
-**Invariants worth testing a diff against.**
+`flows.md` §3 traces the steps and lists what the daemon is trusted for. The
+contracts a diff can break:
 
-- The wallet must never take a block id from the daemon; `parsed_block.hash`
-  is always the output of `parse_and_validate_block_from_blob` over the blob.
-- `process_new_blockchain_entry` only ever appends —
-  `height == m_blockchain.size()` is asserted before any transaction is
-  processed.
-- A reorg deeper than `m_max_reorg_depth` (default 100) aborts the refresh with
-  `error::reorg_depth_error` rather than detaching.
-- Every `m_transfers` entry with `m_key_image_known` and not
-  `m_key_image_partial` has a matching
-  `m_key_images` entry and every entry has a matching `m_pub_keys` entry;
-  `detach_blockchain` throws if either lookup fails.
-- A ring's real member must come back from `/get_outs.bin` with the wallet's
-  own stored public key **and** recomputed commitment **and**
-  `unlocked == true`.
-- Every decoy must be in the main subgroup — both the one-time key and the
-  commitment (`rct::isInMainSubgroup` in `tx_add_fake_output`).
-- The per-ring `outputs` list must be **sorted by index** before the request
-  leaves the wallet; the real pick order lives only in local state.
-- Change must go to an address the wallet owns — `sanity_check` throws
-  otherwise.
-- Multisig nonces are wiped after a single use — `memwipe` under the comment
-  "CRITICAL: a nonce may only be used once!" in `wallet2::get_multisig_k`.
-  Nonces live in two places. The persisted one is
-  `transfer_details::m_multisig_k`, a plain `std::vector<rct::key>` declared
-  in `src/wallet/wallet2_basic/wallet2_types.h`. The second is the
-  in-memory, unserialized `wallet2::m_multisig_rescan_k`, which
-  `import_multisig` fills with a copy of every transfer's `m_multisig_k` so
-  `update_multisig_rescan_info` can reinstall them after the rescan it
-  triggers; `refresh` wipes and clears it at the end. `get_multisig_k` wipes
-  the matching entry in both, so a change that adds a third copy, or skips
-  the `m_multisig_rescan_k` wipe, lets a nonce be handed out twice.
-  `wallet2::get_multisig_k` walks
-  `m_transfers[idx].m_multisig_k`,
-  matches a nonce by its `L = k*G`, hands it out and wipes it in place.
-  Two consequences a diff can break. The wipe **leaves a zero entry in the
-  vector rather than erasing it**, so the loop's `if (k == rct::zero())
-  continue` is what stops a spent nonce being reused — a rewrite that drops
-  that test reuses nonces. And `clear_multisig_k_and_store` wipes
-  and clears the nonces of every transfer the txset spends and calls
-  `store()` under the comment "Must succeed before any
-  txset produced with these nonces is exposed", so a change that lets the
-  txset out before the store lands is a real finding.
-- Daemon error text is mostly not surfaced verbatim when the daemon is
-  untrusted — most RPC error sites pass
-  `get_rpc_status(m_trusted_daemon, res.status)`. **Not every site does.** In
-  `src/wallet/wallet2.cpp`:
-  - `wallet2::import_key_images` (its `is_key_image_spent` and
-    `gettransactions` calls) uses `THROW_ON_RPC_RESPONSE_ERROR_GENERIC`
-    (`src/wallet/wallet_errors.h`), which puts raw `res.status` into
-    `wallet_generic_rpc_error::what()`. Not reachable from an untrusted
-    daemon; see "Every key-image import with `check_spent` needs a trusted
-    daemon" in `refutations.md`.
-  - `get_num_rct_outputs` (`get_output_histogram`) passes raw
-    `resp_t.status` to `error::get_histogram_error`, which keeps it out of
-    `what()`; it appears only in `to_string()`, which `throw_wallet_ex` logs.
-    Nothing calls `wallet2::get_num_rct_outputs`
-    (`git grep -n get_num_rct_outputs -- src tests contrib`).
-  - `to_string()` is not only logged: `WalletImpl::createTransactionMultDest`
-    and `WalletImpl::createSweepUnmixableTransaction`
-    (`src/wallet/api/wallet.cpp`) catch `wallet_rpc_error` and pass
-    `e.to_string()`, request field included, to `setStatusError`, which the
-    `wallet_api` caller reads.
-  - The `get_transaction_pool_hashes.bin` and `get_txpool_backlog` sites
-    pass no status at all (`error::get_tx_pool_error` carries none).
+- **There is no proof-of-work check anywhere in the wallet.** Chained
+  `prev_id` values prove only that the node's story is self-consistent.
+- **A scanned block's id must be recomputed from its blob.**
+  `parse_block_round` does this. Below the refresh start height there is no
+  blob: `fast_refresh` stores the daemon's own hashes, and `trim_hashchain`
+  can refill one.
+- **`process_new_blockchain_entry` only appends.** It checks
+  `height == m_blockchain.size()` before it processes any transaction.
+- **A block's output-index lists are checked before any state changes.**
+  `process_parsed_blocks` calls `check_output_indices` on every transaction
+  before it handles a reorg or records a transfer.
+- **An invalid output is skipped, never thrown on.** `scan_output` sets
+  `tx_scan_info.error` and callers must test it. A throw there lets any sender
+  stall every later refresh of the recipient's wallet.
+- **A reorg deeper than `m_max_reorg_depth` aborts the refresh** with
+  `error::reorg_depth_error` instead of detaching.
+- **`handle_reorg` must lower `m_skip_to_height`.** Otherwise the wallet skips
+  the replacement blocks.
+- **Every transfer has a `m_pub_keys` entry**, and a `m_key_images` entry when
+  its key image is known and not partial. `detach_blockchain` throws if either
+  is missing.
+- **`should_skip_block` trusts the block timestamp only without a Polyseed.**
+  With one, only the two height limits decide.
+- **Tx blobs are not matched to the block's `tx_hashes` in this path.** Only
+  the count is checked. `scan_tx` does compare the hash.
+- **`m_global_output_index` is the daemon's word.** Scanning uses it to match
+  other rings (`m_uses`, background sync). Spending uses it for ring offsets.
+- **`process_new_transaction` calls `exit(1)`** on "Consistency failure in
+  amounts received", so a library function ends the host process.
 
-  Outside `wallet2.cpp`, `src/wallet/node_rpc_proxy.cpp` returns raw
-  `res.status` as its error string. Find candidates with
-  `grep -n 'THROW_ON_RPC_RESPONSE_ERROR' src/wallet/wallet2.cpp | grep -v get_rpc_status`;
-  a new site that copies one of these inherits the leak.
+### Spending
 
-**Traps.**
+`privacy-and-network.md` owns the decoy and ring rules for `get_outs`.
 
-- **`THROW_WALLET_EXCEPTION_IF` is a bare `if (cond) { … }`** with no
-  `do { } while(0)` wrapper — unlike `THROW_WALLET_EXCEPTION`, which has one.
-  Under an outer `if`, a following `else` fails to compile; without the `;`
-  it binds to the macro's hidden `if`.
-- **`wallet2::encrypt_keys(key)` leaves the view key in plaintext.** It calls
-  `account_base::encrypt_keys` (XOR of spend, view, multisig keys, polyseed
-  and passphrase with a chacha20 keystream) and then `decrypt_viewkey` to undo
-  the view-key part; `wallet2::decrypt_keys` does the reverse. Both first call
-  `verify_password_with_cached_key`. The names describe the spend key only.
-- **Only attended wallets encrypt their keys in memory.** `wallet2::setup_keys`
-  encrypts when `m_ask_password == AskPasswordToDecrypt && !m_unattended &&
-  !m_watch_only`. simplewallet passes `unattended` as `false`.
-  `monero-wallet-rpc` and `WalletImpl` (the API the GUI uses) pass `true`, so
-  their spend keys stay in plaintext. In an attended wallet, code that reads
-  the spend key without a `wallet_keys_unlocker` gets ciphertext and does not
-  fail. `setup_keys` calls `get_ringdb_key` before it encrypts for that reason:
-  the first call caches a key derived from the secret keys.
-- **simplewallet output can reach the log file.** `success_msg_writer` also
-  writes to the `msgwriter` log category; `tools::unlogged_success_msg_writer`
-  (`src/common/scoped_message_writer.h`) does not, and is used for multisig
-  info and tx keys. Seeds go through `write_secret` straight to the stdout
-  descriptor, and `set_log_command_arguments(false)` keeps command arguments
-  out of debug logs. A new secret printed with `success_msg_writer` is logged.
-  `monero-wallet-cli` writes no log at the default level (`wallet_args::main`
-  calls `mlog_set_categories("")` when `--log-level` is unset and
-  `log_to_console` is false, overriding `MONERO_LOGS`), so for the CLI that
-  needs `--log-level` or `set_log`;
-  `monero-wallet-rpc` passes `log_to_console = true` and logs by default.
-- **`wallet2::sign` throws** unless the key for the requested address and
-  `signature_type` derives to that address's public key, so a watch-only
-  wallet cannot produce an unverifiable spend-key signature.
-- **`hashchain::size()` is a height, not a container size** — it returns
-  `m_blockchain.size() + m_offset`, and `operator[]` subtracts the offset.
-- **`m_global_output_index` comes from the daemon and is stored unverified.**
-  Scanning uses it only to match other transactions' ring members against
-  owned outputs (`m_uses`, background sync); spending uses it to build ring
-  offsets.
-- **In the main refresh path the daemon's tx blobs are never checked against
-  the block's `tx_hashes`.** The txid recorded on a `transfer_details` comes
-  from the block header; the contents come from a separate blob.
-- **`should_skip_block` gates scanning on the daemon-supplied block
-  timestamp.**
-- **`exit(1)` in `wallet2::process_new_transaction`** on the received-amount
-  consistency check ("Consistency failure in amounts received") — a library
-  function that terminates the host process.
-- Most of `wallet2.cpp` before `namespace tools` opens is **two anonymous
-  namespaces** (the large one starts with `struct options`); a helper you
-  cannot find is probably in there.
-- `src/wallet/wallet2_basic/CMakeLists.txt` contains **nothing but a licence
-  header** — there is no target; the headers reach the build another way.
-- Two independent version numbers govern the cache: `VERSION_FIELD(2)` in the
-  native serializer (the `BEGIN_SERIALIZE_OBJECT` block of `tools::wallet2`
-  in `src/wallet/wallet2.h`, after `MAGIC_FIELD("monero wallet cache")`) and
-  `BOOST_CLASS_VERSION(tools::wallet2, 31)` (same file), plus
-  per-struct Boost versions on the nested types. They are bumped independently
-  and a field added to one path is not automatically carried by the other, so
-  ask which serializer a new cache field is reachable through: the Boost path
-  is the `serialize(t_archive &a, const unsigned int ver)` member of
-  `tools::wallet2` in `wallet2.h` plus the nested types in
-  `src/wallet/wallet2_basic/wallet2_boost_serialization.h`, and the native one
-  is the `VERSION_FIELD` block of `wallet2.h` plus
-  `src/wallet/wallet2_basic/wallet2_serialization.h`. A field present in
-  one and absent from the other reads back default-constructed after a
-  round-trip through the other, which is how a wallet silently loses state.
-- `tx_construction_data`'s serialized `use_rct` field is a **bitfield carrying
-  construction flags** (enum `construction_flags_`: `_use_rct = 1<<0`,
-  `_use_view_tags = 1<<1`) under a boolean-sounding name; the in-memory
-  `use_rct` member is a plain `bool`.
-- `gamma_picker` holds `const std::vector<uint64_t> &rct_offsets` **by
-  reference**.
-- **MyMonero / light-wallet support is gone.** `light_wallet` appears zero
-  times in `wallet2.{h,cpp}`; older write-ups describing it no longer apply.
-- `wallet2` is **not internally thread-safe.** Its only per-instance mutex,
-  `m_daemon_rpc_mutex`, serialises the HTTP client only: `NodeRPCProxy`
-  writes its cached fields after releasing it (see the wallet side of
-  `errors-and-concurrency.md`). Of the wallet state it guards only
-  `m_pool_info_query_time`
-  (`reset_pool_info_query_time`, `pull_blocks`, `update_pool_state`). The
-  static `default_daemon_address_lock` guards only the process-wide default
-  daemon address.
+- **Change must go to an address the wallet owns.** `wallet2::sanity_check`
+  enforces it for transactions the wallet builds. It does not run on loaded
+  transaction sets; `pending_tx_validation` covers those.
+- **`tx_construction_data` serializes flags under the name `use_rct`.** The
+  byte holds `_use_rct` and `_use_view_tags`; the member `use_rct` is a plain
+  `bool`.
+- **`gamma_picker` keeps `rct_offsets` by reference.** The vector must outlive
+  the picker.
+- **Light-wallet mode is gone.** `WalletImpl::init` still takes `lightWallet`
+  and ignores it.
 
-**Neighbours.** `node_rpc_proxy.cpp` is the caching daemon boundary for scalars
-(height, fees, hard forks): height and `get_info` are re-fetched after 30
-seconds, the fee estimate per height, and the version and hard-fork data only
-after `invalidate()`. `ringdb.cpp` is a separate
-LMDB store of rings keyed by the chacha-encrypted key image, so re-spending an
-output reuses its ring. Three paths write it, and the last write wins:
-`wallet2::get_outs` (`set_rings`) before the user confirms, `wallet2::commit_tx`
-before relay, and `wallet2::process_outgoing` for each mined transaction that
-spends a wallet key image. `wallet2::detach_blockchain` removes nothing from it,
-so after a reorg moves an output's global index, its stored ring can lack the
-real output (`own_found` in `get_outs`). `get_outs` then only warns, adds the
-real output, and saves a ring that can be one member too large, which the next
-`get_outs` refuses. `ringdb::get_rings` does not stop at a missing key
-image: its `MDB_NOTFOUND` branch does `all_outs.emplace_back(); continue;`, so
-it returns true with one entry per key image (empty = not found) and throws on
-LMDB or decode errors. Callers treat empty as absent — `ringdb::get_ring` via
-`all_outs.front().empty()`, `wallet2::get_outs` via `!all_outs[i].empty()`
-when filling `existing_rings` — and `wallet2::get_rings` turns any exception
-into `false`. `wallet2::commit_tx` records the rings (`add_rings`) **before**
-relaying when `sanity_check_pending_tx` passes, so a ring sent to a daemon is reused on rebuild even if the relay
-failed.
+### Multisig nonces
 
-**`pending_tx_validation.{h,cpp}`** (`namespace tools::wallet`) is the
-consistency check for transactions the wallet did not just build itself:
-`sanity_check_unsigned_tx_set` (offline signing input, from
-`parse_unsigned_tx_from_str` and `sign_tx`), `sanity_check_pending_tx` /
-`sanity_check_pending_tx_set` (signed and multisig sets, via the `wallet2`
-wrappers of the same names in `parse_tx_from_str`, `parse_multisig_tx_from_str`, `load_multisig_tx`,
-`sign_multisig_tx`, `cold_sign_tx`, `make_multisig_tx_set`), and
-`check_consistent_ins_outs` across a set. The pending-tx checks re-derive
-input amounts, commitments, key images, ring members and destinations
-against `m_transfers` and the account keys, and require non-zero change to
-go to the sender. `sanity_check_unsigned_tx_set` takes no `m_transfers`, and
-in `wallet2::sign_tx` the later `m_transfers` checks run after
-`import_outputs` has loaded the transfers from the same unsigned set.
-`sign_tx`, `parse_tx_from_str` and both `import_outputs` overloads refuse a
-multisig wallet (`m_multisig`). Its
-header states what it cannot check: URL destinations,
-`tx_construction_data::extra` versus the final `tx_extra`, and `mixRing`
-on deserialized txs. In `commit_tx` the check runs only to decide whether
-to record rings; a failure is logged at `MINFO` and **the transaction is
-still relayed**.
+- **A nonce is used once.** `get_multisig_k` finds it by `L = k*G`, hands it
+  out and wipes it in place.
+- **The wipe leaves a zero entry.** The loop's
+  `if (k == rct::zero()) continue` is what stops that entry being used as a
+  nonce.
+- **Nonces live in two places.** `import_multisig` copies
+  `transfer_details::m_multisig_k` into the unserialized
+  `m_multisig_rescan_k`, so the triggered rescan can restore them.
+  `get_multisig_k` wipes both, and `refresh` wipes the copy at its end. A
+  third copy, or a skipped wipe, reuses a nonce.
+- **The erasure must be on disk before the txset leaves.**
+  `clear_multisig_k_and_store` wipes the nonces of every spent transfer and
+  calls `store()`. `save_multisig_tx` and `sign_multisig_tx` call it before
+  they return.
+
+### Daemon error text
+
+An untrusted daemon's `status` string must not reach the user verbatim. Most
+sites pass `get_rpc_status(m_trusted_daemon, res.status)`. List the others
+with
+`grep -n 'THROW_ON_RPC_RESPONSE_ERROR' src/wallet/wallet2.cpp | grep -v get_rpc_status`.
+The known hits:
+
+- `get_tx_for_proof` is a false hit. The filter is on the next line.
+- The two `_GENERIC` sites in `import_key_images` pass raw `res.status`. An
+  untrusted daemon does not reach them; see "Every key-image import with
+  `check_spent` needs a trusted daemon" in `refutations.md`.
+- The `get_transaction_pool_hashes.bin` and `get_txpool_backlog` sites pass no
+  status.
+
+Three paths lie outside that grep. `node_rpc_proxy.cpp` returns raw
+`res.status` as its error string. `interpret_rpc_response` in
+`simplewallet.cpp` hands raw status to the console. `WalletImpl` passes
+`wallet_rpc_error::to_string()`, request field included, to `setStatusError`
+in its two transaction builders.
+
+### Traps
+
+- **`wallet2::encrypt_keys(key)` leaves the view key in plaintext.** It
+  encrypts everything, then calls `decrypt_viewkey`.
+- **Only the CLI encrypts its keys in memory.** `setup_keys` requires
+  `AskPasswordToDecrypt`, not `m_unattended` and not `m_watch_only`.
+  Wallet-rpc and `WalletImpl` pass `unattended` as true.
+- **Without a `wallet_keys_unlocker`, a CLI code path reads ciphertext as the
+  spend key and does not fail.** Anything derived from that key must be
+  computed earlier. `setup_keys` calls `get_ringdb_key` first for this reason.
+- **`wallet2::sign` cannot make an unverifiable signature.** It throws unless
+  the key derives to the requested address, so a watch-only wallet cannot
+  "sign" with a zero spend key.
+- **CLI output can reach the log file.** `success_msg_writer` also writes to
+  the `msgwriter` log category. Tx keys and the `prepare_multisig` message,
+  which holds the private view key, use `unlogged_success_msg_writer`. Seeds
+  and secret keys use `write_secret`.
+- **The two programs log differently by default.** `monero-wallet-cli` logs
+  nothing without `--log-level` or `set_log`, even if `MONERO_LOGS` is set.
+  `monero-wallet-rpc` logs by default.
+- **`wallet2` is not thread-safe.** `errors-and-concurrency.md` says what
+  `m_daemon_rpc_mutex` does and does not cover.
+
+### `node_rpc_proxy.cpp` and `ringdb.cpp`
+
+- **`NodeRPCProxy` can serve stale values.** Height and `get_info` data last
+  30 seconds, and the fee estimate lasts one height. Version, hard-fork and
+  earliest-height data last until `invalidate()`.
+- **Three paths write a ring, and the last write wins.** `get_outs` writes
+  before the user confirms, `commit_tx` before relay, and `process_outgoing`
+  for each mined transaction that spends a wallet key image.
+- **A ring outlives a failed relay.** `commit_tx` records it first, so a
+  rebuild reuses the ring the daemon has already seen.
+- **A reorg does not clean the ringdb.** If the output's global index moves,
+  the stored ring lacks the real output. `get_outs` then warns, does not
+  request the real output, and normally throws until `unset_ring`.
+- **An empty ring means "not found".** `ringdb::get_rings` returns true with
+  one entry per key image and throws only on LMDB or decode errors.
+  `wallet2::get_rings` turns those throws into `false`.
+
+### `pending_tx_validation.{h,cpp}`
+
+This is the check on transactions that came from outside.
+`trust-boundaries.md` §6 lists its callers.
+
+- **The pending-tx checks compare against `m_transfers`**, the account keys
+  and each other. They cover inputs, key images, ring offsets, outputs and
+  change.
+- **On a cold wallet that is consistency, not truth.** `sign_tx` first loads
+  the transfers from the same unsigned set, and `import_outputs` sets their
+  `m_mask` to a placeholder the check skips. A false input amount or mask
+  yields a transaction the network rejects.
+- **`sanity_check_unsigned_tx_set` takes no `m_transfers`.** It also requires
+  valid ring member keys for non-RCT transactions, because legacy ring signing
+  aborts on an invalid one.
+- **The header lists what cannot be checked:** URL destinations,
+  `tx_construction_data::extra` against the final `tx_extra`, and `mixRing`.
+- **A multisig wallet is refused** by `sign_tx`, `parse_tx_from_str` and both
+  `import_outputs` overloads. Multisig sets have their own functions.
+- **In `commit_tx` the check does not gate the relay.** It only decides
+  whether to record the rings. A failure is logged at `MINFO` and the
+  transaction is still sent.
 
 ---
 
 ## `src/wallet/wallet_rpc_server.*` — `monero-wallet-rpc`
 
-About a hundred method names dispatched by a macro-generated `else if` chain
-onto slightly fewer handlers (a few handlers serve two names); count them with
-`grep -c 'MAP_JON_RPC_WE' src/wallet/wallet_rpc_server.h`. `main()` is at the
-bottom of `wallet_rpc_server.cpp`.
+**Wallet lifetime.** One network thread serves all requests. `stop_refresh()`
+is the exception: a signal or service thread calls it, and it dereferences
+`m_wallet`. `set_wallet` and `stop` wait for it before they delete the wallet.
+Code that replaces or deletes `m_wallet` in any other way is a use-after-free.
 
-**Threading.** `http_server_impl_base::run(1, true)` — **exactly one network
-thread**, under an explicit comment. The only cross-thread callers are
-`stop_refresh()` and `send_stop_signal()`, from the signal handler that
-`t_daemon::run` installs and from `t_daemon::stop`; `stop_refresh()` touches only the `std::atomic`
-members declared in `wallet_rpc_server.h` and, guarded by them, the
-`m_wallet` pointer (`m_wallet->shutdown()`). Off Windows, `t_daemon::run` also
-installs a `SIGUSR1` handler that only sets an atomic; a polling thread
-calls `mlog_reopen`.
+**Startup order.** `wallet_rpc_server::init` binds the listener before any
+wallet is loaded. A generated login is written to
+`monero-wallet-rpc.<port>.login` only after the bind succeeds.
 
-**Startup order.** In `t_daemon::run`, `wrpc->init` (which binds the
-listener) runs before any wallet is loaded, and a generated RPC login is
-written to `monero-wallet-rpc.<port>.login` only after the bind succeeds.
+**Authorisation** is HTTP digest auth plus a coarse `--restricted-rpc` mode.
+**There is no central table**: a new handler is unrestricted unless it says
+otherwise. The gate takes three forms, and a grep for one misses the others:
 
-**Body size.** `m_max_content_length = MAX_RPC_CONTENT_LENGTH * 100` — the
-wallet RPC accepts **100 MB** request bodies where the daemon accepts 1 MB.
+- a literal `if (m_restricted)` return;
+- `CHECK_IF_RESTRICTED_BACKGROUND_SYNCING()`. The similar
+  `CHECK_IF_BACKGROUND_SYNCING()` does **not** test the restricted mode;
+- `PRE_VALIDATE_BACKGROUND_SYNC()`, in the three background-sync handlers.
 
-**Authorisation** is HTTP digest auth in epee plus a coarse `--restricted-rpc`
-allowlist, expressed **only as per-handler early returns — there is no central
-table**. In `src/wallet/wallet_rpc_server.cpp` the gate takes three forms,
-and a grep for any one of them misses the others:
-- a literal `if (m_restricted)` return in the handler;
-- `CHECK_IF_RESTRICTED_BACKGROUND_SYNCING()`, which expands to
-  `CHECK_IF_RESTRICTED_BACKGROUND_SYNCING_BASE(true)` and tests
-  `check_restricted && m_restricted` (e.g. `on_set_attribute`,
-  `on_tag_accounts`); `CHECK_IF_BACKGROUND_SYNCING()` is the same macro with
-  the restricted check off;
-- `PRE_VALIDATE_BACKGROUND_SYNC()`, used by the three background-sync
-  handlers, which has its own literal `if (m_restricted)`.
-
-Two handlers skip only the daemon pool query in restricted mode:
-`on_get_transfer_by_txid` (`if (!m_restricted)`) and `on_get_transfers`
-(`if (req.refresh_pool && !m_restricted)`; `refresh_pool` defaults to true
-and `false` returns the cached pool view). A new handler is unrestricted unless it says otherwise.
+`on_get_transfer_by_txid` and `on_get_transfers` stay open in restricted mode
+and skip only the daemon pool query.
 
 **Traps.**
 
-- **A missing request field is not an error.** `KV_SERIALIZE` discards the
-  serializer's return, so an absent JSON key leaves the value-initialised
-  default. Every field needs a validity check in the handler.
-- **A JSON string is not accepted where a `uint64_t` is declared.** epee has
-  no string-to-integer coercion: such a field hits the generic
-  `convert_to_integral<from, to, false>` in
-  `contrib/epee/include/storages/portable_storage_val_converters.h`, which
-  calls `ASSERT_AND_THROW_WRONG_CONVERSION()`; the throw is caught by the
-  plain `try`/`catch` in `BEGIN_KV_SERIALIZE_MAP`'s `load()`
-  (`contrib/epee/include/serialization/keyvalue_serialization.h`, reached
-  via `PREPARE_OBJECTS_FROM_JSON` in
-  `contrib/epee/include/net/http_server_handlers_map2.h`) and the request is
-  rejected.
-- A handler that returns false without setting `er.code` produces
-  `{"error":{"code":0,…}}`; an escaping `std::exception` produces
-  `{"error":{"code":0,"message":""}}`.
-- **`get_tx_key` and `check_tx_key` are not blocked in restricted mode**, while
-  `query_key` is.
-- **`on_set_daemon` lets an authenticated client point the wallet at an
-  arbitrary daemon and set `trusted`.**
-- **`on_relay_tx` deserializes a full `tools::wallet2::pending_tx` from
-  client-supplied hex** with the monero binary archive, inside a bare
-  `catch(...) {}`, and passes it to `commit_tx`, which relays it whether or
-  not `sanity_check_pending_tx` passes (see `pending_tx_validation` above).
-- Command-type names collide with the daemon's: `COMMAND_RPC_GET_HEIGHT` and
-  `COMMAND_RPC_START_MINING` exist in both `tools::wallet_rpc` and
+- **`get_tx_key` and `check_tx_key` are not blocked in restricted mode**,
+  while `query_key` is.
+- **`on_set_daemon` lets an authenticated client choose any daemon and set
+  `trusted`.** The setting also applies to wallets opened later.
+- **`on_relay_tx` deserializes a full `pending_tx` from client hex** and
+  passes it to `commit_tx`, which relays it even when validation fails.
+- **A missing request field keeps its default**, so the handler must validate
+  every field (`errors-and-concurrency.md`). A handler that returns false
+  without setting `er` sends error code 0.
+- **An unfinished multisig wallet must not show an address.** Handlers use
+  `CHECK_MULTISIG_READY()` or `get_address_if_ready`. `get_subaddress_as_str`
+  returns an empty string, but `account_base::get_public_address_str` has no
+  such check.
+- **Command-type names collide with the daemon's.** `COMMAND_RPC_GET_HEIGHT`
+  and `COMMAND_RPC_START_MINING` exist in `tools::wallet_rpc` and in
   `cryptonote`.
-- `tests/fuzz/fuzz_rpc` targets the **daemon** only — `core_rpc_server`
-  (`fuzz_rpc.cpp`) and the ZMQ publisher `zmq_pub` (`fuzz_zmq.cpp`). There
-  is no wallet-RPC fuzz target. The `wallet2` fuzz targets in `tests/fuzz/` are
-  `cold-outputs.cpp` (`import_outputs_from_str`), `cold-transaction.cpp`
-  (`sign_tx`), `signature.cpp` (`verify`), `multisig_tx.cpp`
-  (`load_multisig_tx`) and `multisig_info.cpp` (`import_multisig`).
-- `WALLET_RPC_VERSION_MINOR` (`#define` in
-  `src/wallet/wallet_rpc_server_commands_defs.h`) must be bumped on **any**
-  change to that file; MAJOR bumps reset it.
-- Every dispatch-table method name must have a wrapper in
-  `utils/python-rpc/framework/wallet.py` or the `check_missing_rpc_methods`
-  test fails.
+- **There is no wallet-RPC fuzz target.** `tests/fuzz/fuzz_rpc` covers the
+  daemon only. Other targets in `tests/fuzz/` call `wallet2` directly.
+- **Any change to `wallet_rpc_server_commands_defs.h` must bump
+  `WALLET_RPC_VERSION_MINOR`**, or MAJOR if it is incompatible. A new method
+  needs a wrapper in `utils/python-rpc/framework/wallet.py`, or the
+  `check_missing_rpc_methods` test fails.
 
 ---
 
 ## `src/wallet/api/` — `wallet_api` / libwallet
 
-An exception-free, pointer-based façade over `wallet2` in `namespace Monero`.
-Only `wallet2_api.h` is installed, and it deliberately includes **no Monero,
-Boost or epee headers** — a GUI can compile against it with just the standard
-library. Do not add an include there.
-
-**Errors do not propagate as exceptions.** Every public method must be
-noexcept-in-practice: `wallet2` throws, the API catches and stores into
-`m_status` / `m_errorString` behind `m_statusMutex`. `status()` and
-`errorString()` are **two separate lock acquisitions**; only
-`statusWithErrorString()` reads them atomically.
-
-**Concurrency is the distinguishing risk.** `WalletImpl` owns a background
-refresh thread; `doRefresh` takes `m_refreshMutex2`, and the `LOCK_REFRESH()`
-macro brackets caller-driven work. But:
-
-- `pauseRefresh()` **does not wait** for an in-flight refresh — it clears an
-  atomic flag, and the source says `// TODO synchronize access`.
-- `createTransactionMultDest` brackets its work with
-  `pauseRefresh()`/`startRefresh()`; its sibling
-  `createSweepUnmixableTransaction` does **neither**.
-- Several row containers (`AddressBookImpl`, `SubaddressImpl`,
-  `SubaddressAccountImpl`) delete and rebuild their rows with **no mutex at
-  all**. `TransactionHistoryImpl` has one, but it protects the vector, not the
-  `TransactionInfo*` objects it hands out and later deletes.
-- `setListener` carries `// TODO thread synchronization;`.
-
-**Trust.** `doInit` sets `trustedDaemon` purely from
-`Utils::isAddressLocal(daemon_address)`. Changing that predicate silently
-changes the trust posture of every GUI user.
-
-**Traps.** `Wallet2CallbackImpl` — the whole GUI notification bridge — is
-*defined* in `wallet.cpp` and only forward-declared in `wallet.h`. There are
-two unrelated `Wallet::init` functions (a static logging bootstrap and an
-instance daemon binding). `tr(x)` is defined as `(x)` here — unlike
-simplewallet, nothing is translated. `m_password` is a plain `std::string`
-member, exposed verbatim by `getPassword()`, never wiped. `loadUnsignedTx`
-returns a heap pointer the API gives no disposal method for. `use_ssl` is
-forwarded and then never read.
-
-**`checkBackgroundSync()`** guards every call site found by
-`grep -n 'checkBackgroundSync(' src/wallet/api/wallet.cpp` — every operation that needs
-spend keys or would corrupt the background cache. A new spend-adjacent method
-needs it.
+- **`wallet2_api.h` must include only the standard library.** It is the one
+  installed header, and a GUI compiles against it without Monero, Boost or
+  epee headers.
+- **No exception may cross the API.** `wallet2` throws, and each public method
+  must catch and store the error in `m_status` and `m_errorString`.
+- **`status()` and `errorString()` lock separately.** Only
+  `statusWithErrorString()` reads both atomically.
+- **`pauseRefresh()` does not wait for a refresh in progress.**
+  `createTransactionMultDest` calls it anyway, and
+  `createSweepUnmixableTransaction` does not even do that. Only
+  `LOCK_REFRESH()` excludes the refresh thread. `errors-and-concurrency.md`
+  covers the row containers.
+- **`setListener` is unsynchronised**, as its TODO says.
+- **`doInit` trusts the daemon if `Utils::isAddressLocal` says so.** A change
+  to that predicate changes the trust posture of every GUI user.
+- **`checkBackgroundSync()` returns true when the operation must be refused.**
+  A new method that needs the spend key, or writes user data, needs it.
+- **`use_ssl` is accepted and never read.**
+- **`m_password` is a plain `std::string`**, returned by `getPassword()` and
+  never wiped.
+- **The API has no dispose call for what `loadUnsignedTx` returns.**
+  `disposeTransaction` accepts only a `PendingTransaction`.
+- `Wallet2CallbackImpl`, the GUI notification bridge, is defined in
+  `wallet.cpp`.
 
 ---
 
 ## `src/simplewallet/` and `src/mnemonics/`
 
-`simplewallet.cpp` is about 12k lines (`wc -l`): the command table, argument parsing, and the
-confirmation prompts. The prompts are the point — this is the only consumer
-where "the user would notice" is a real control, and it is only a control if
-the prompt is actually shown. A flow that batches or automates past a prompt
-turns that defence into nothing. `tr()` here **is** a real translation hook,
-unlike in `wallet_api`.
+**The prompts are the control.** The CLI is the only consumer where "the user
+would notice" can hold, and only if the prompt is shown. A flow that batches
+or automates past a prompt removes that defence.
 
-`LOCK_IDLE_SCOPE()` (defined at the top of `simplewallet.cpp`) is what
-serialises the idle refresh thread against user commands — `wallet2` does
-nothing itself.
+**`src/mnemonics/` is not only word lists.** `src/mnemonics/polyseed/` is a
+second seed scheme with its own key derivation:
 
-`src/mnemonics/` is the electrum-style seed: one header per language (each
-~1700 lines of word list), plus `electrum-words.cpp` for the checksum and
-language detection. The word lists dominate the directory's line count and are
-data, not logic — but they are no longer all of it.
-
-**`src/mnemonics/polyseed/` is a second, independent seed scheme with its own
-key derivation**, and it is logic: a C++ wrapper over libpolyseed
-(`polyseed.cpp`, `data::generate_secret_key` and `data::keygen`), a
-PBKDF2-HMAC-SHA256 implementation injected as the polyseed KDF (`pbkdf2.c`,
-`crypto_pbkdf2_sha256`), and utf8proc normalisation of user phrases and of
-the passphrase of an *encrypted* seed: `polyseed_crypt`
-(`external/polyseed/src/polyseed.c`) applies NFKD before PBKDF2. For an
-unencrypted seed, `data::generate_secret_key` skips `crypt()` and passes the
-raw passphrase bytes to `cryptonote::decrypt_key`, with no normalisation.
-Monero core calls `crypt()` only on that copy, so it never creates an
-encrypted polyseed. `src/CMakeLists.txt` adds `mnemonics/polyseed` (target
-`polyseed_wrapper`), which `mnemonics` links publicly.
-`electrum-words.cpp` also has `words_to_bytes_ex`
-(`crypto::ElectrumWords::words_to_bytes_ex`), which decides polyseed versus legacy
-from an arbitrary phrase, and `normalize_mnemonic`. A reviewer who reads this
-directory as word lists and a checksum will walk straight past a live
-key-derivation path.
+- `data::generate_secret_key` turns a seed and a passphrase into the spend
+  key. `pbkdf2.c` is injected into libpolyseed as its KDF.
+- **`words_to_bytes_ex` decides Polyseed or legacy from the phrase.** It tries
+  Polyseed first. Any Polyseed error except a wrong word count rejects the
+  phrase without trying the legacy decoder.
+- **The passphrase has two meanings.** For an encrypted seed it decrypts the
+  seed, after NFKD normalisation in `polyseed_crypt`. For an unencrypted seed
+  it is a legacy seed offset: `cryptonote::decrypt_key` gets the raw bytes,
+  with no normalisation.
+- Monero never creates an encrypted Polyseed. It only restores them.
 
 ---
 
 ## `src/device/` and `src/device_trezor/`
 
-The abstraction between wallet logic and an external signer.
+The review question is not whether the device is correct but **what the host
+can convince it to do**: which values the device derives or verifies itself,
+and which it accepts from the host. Key derivation, output indices and change
+detection are where a host-supplied value does damage.
 
-`hw::device` (`src/device/device.hpp`) is a large pure-virtual interface —
-key derivation, subaddress derivation, scalar and point operations, key
-images, and the transaction-signing protocol. `device_type` is
-`SOFTWARE = 0`, `LEDGER = 1`, `TREZOR = 2`, and `device_protocol_t` is
-`PROTOCOL_DEFAULT` / `PROTOCOL_PROXY` (Ledger) / `PROTOCOL_COLD` (Trezor).
-
-Implementations: `device_default.{hpp,cpp}` (software — the default, and what
-`account_keys::m_device` points at unless the account was created against a
-device), `device_ledger.cpp` (about 2.5k lines, over `device_io_hid`), and
-`src/device_trezor/` (protobuf transport, gated by `USE_DEVICE_TREZOR`).
-
-Devices are found through a **registry**: `hw::get_device(descriptor)` over a
-process-wide `device_registry` that is `new`ed into a function-local static and
-cleared by `atexit`.
-
-**The review question for anything here** is not whether the device is
-correct, but **what the host can convince it to do**: which values the device
-derives or verifies itself, and which it accepts from the host. Key
-derivation, output-index handling and change detection are where a host-supplied
-value does damage.
-
-**A concurrency note that spans this and `wallet2`:** `process_parsed_blocks`
-calls `hwdev.generate_key_derivation` from several threadpool threads
-**without** holding the `hw::device` lock, unlike `process_new_transaction`,
-which takes `boost::unique_lock<hw::device>` around its own derivation and
-around each `scan_output` call.
-Any change that makes a device implementation stateful has to reckon with
-that.
+**Device objects are shared by the whole process.** `hw::get_device` returns
+one object per device name from a global registry, so two wallets share it.
+`process_parsed_blocks` calls `generate_key_derivation` on it from pool
+threads without the device lock. A device implementation that becomes stateful
+must allow for both.
 
 ---
 
 ## Multisig, from the wallet side
 
-The arithmetic lives in `src/multisig/` (see `subsystems-crypto.md`). What
-lives here is the transport: `src/wallet/message_store.{h,cpp}` and
-`message_transporter.{h,cpp}` move key-exchange and signing messages between
-participants.
+The arithmetic lives in `src/multisig/` (see `subsystems-crypto.md`). The
+wallet has no message transport: participants exchange blobs outside it, and
+`wallet2` parses what they import.
 
-The security question is almost never the arithmetic — it is
-**authentication of configuration**: whether a participant, or someone
-impersonating one, can alter the signer set, their addresses, or the
-threshold, and whether the other participants would notice. And "would notice"
-depends on a confirmation actually being shown, which brings you back to which
-of the three consumers you are talking about.
+The security question here is **authentication of configuration**. Can a
+participant, or someone posing as one, alter the signer set, their addresses
+or the threshold? Would the others notice? That depends on a confirmation
+being shown, so name the consumer.
+
+`multisig_nofn_fast_noninteractive_setup` skips the round that proves every
+signer finished setup. Funds sent to that address are stuck if one did not.

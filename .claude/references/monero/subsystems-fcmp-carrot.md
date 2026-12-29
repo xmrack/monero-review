@@ -1,26 +1,136 @@
-# FCMP++ and Carrot integration
+# FCMP++ and Carrot: state, rules and traps
 
-What the FCMP++/Carrot integration changes, the rules it must keep, and the
-questions to ask of a pull request that brings part of it to master.
+What master and the integration branch hold, and the rules the integration
+must keep. Each section ends with questions to ask of a pull request that
+brings part of it to master.
 
-**Where this comes from.** Master has the tree code wired into the DB behind
-the `ENABLE_FCMP_INTEGRATION` build flag, proof verification with test callers
-only, and a stub `txout_to_carrot_v1` that consensus rejects; no fork, RCT type
-or consensus caller (`codebase-notes.md`, "FCMP++ work"). The integration is
-built on the `fcmp++-stage` branch of `seraphis-migration/monero` and reaches
-master in pieces. Claims marked **(branch)** were checked against that branch
-at `f25388d` (2026-10-21); **(master)** against master `ef78ff3d`
-(2026-11-13). Design
-claims come from the Carrot specification and the FCMP++
-integration notes.
+Checked against master `3a81cc80b` (2026-12-28). Branch claims name
+`01a30a80a` (2026-12-12), the tip of `fcmp++-stage` in
+`seraphis-migration/monero`. "On master" is about master unless it says
+otherwise. Elsewhere, headings and paragraphs carry **(branch)** or
+**(master)**.
 
-**A pull request will not match this snapshot.** Names move, rules split across
-PRs, fork numbers change. Use this file for invariants and questions, not as a
-map of where code must be. Where a PR disagrees with this file, the code you
-are reviewing wins.
+**A pull request will not match this snapshot.** The branch reaches master in
+pieces: names move, rules split, fork numbers change. Use this file for
+invariants and questions. Where a PR disagrees with it, the code under review
+wins.
 
-The consensus layer table and the severity ladder are in `trust-boundaries.md`
-§9 and "Severity". This file does not repeat them.
+What proofs, papers and audits require is in `audits-fcmp-carrot.md`. The
+consensus layer and the severity ladder are in `trust-boundaries.md` §9 and
+"Severity".
+
+---
+
+## On master
+
+**Built and linked, and no consensus check runs it.** Get both halves right.
+No `RCTTypeFcmpPlusPlus` exists, no `HF_VERSION_FCMP*` or `HF_VERSION_CARROT`,
+and no block header field for a tree root. Rate a defect as it will run once
+live (`refutations.md`, "Not refutations").
+
+| Part | State |
+|---|---|
+| Curve tree growth, trim and DB migration | runs only with `ENABLE_FCMP_INTEGRATION` |
+| Amount commitments passed to `add_block` | runs in every build |
+| `crypto::get_valid_torsion_cleared_point_vartime` | live in wallets and Trezor, through `crypto::pubkey_clear_torsion` |
+| `fcmp_pp::verify`, `rct::batchVerifyFcmpPpProofs` | test callers only |
+| `rct::verPointsForTorsion` | test callers only |
+| X25519 (`x25519.h`, `ge_p3_to_x25519`, `edwards_bytes_to_x25519_vartime`) | test and fuzz callers only |
+| Proving, key images or addresses for FCMP++/Carrot | absent |
+
+### Behind `ENABLE_FCMP_INTEGRATION`
+
+The CMake option is `OFF` by default. The CI job that runs `core_tests` turns
+it on, so CI never runs `core_tests` on the default build
+(`build-and-tests.md`).
+
+- `BlockchainDB::add_block` calls `handle_fcmp_tree`, which runs
+  `add_locked_outs` and `advance_tree`, then `grow_tree`.
+  `BlockchainLMDB::remove_block` calls `BlockchainDB::trim_block`.
+- LMDB `VERSION` is 7 instead of 5. `migrate_5_7` and six tables exist:
+  `locked_outputs`, `timelocked_outputs`, `leaves`, `layers`, `tree_edges`,
+  `tree_meta`.
+- `blockchain_prune.cpp` copies the database table by table and lists the same
+  six tables again. A new or renamed table must change there too.
+- On master, version 6 means "migration in progress". The branch uses 6 for a
+  finished migration. A flagged master build that opens a branch database
+  therefore runs `migrate_5_7` on it.
+
+The flag guards the calls, not the code. The tree functions compile in every
+build, and the `BlockchainLMDB` constructor always builds `curve_trees_v1()`.
+Nothing outside `db_lmdb.cpp` reads `get_tree_root_at_blk_idx`.
+
+**Unlock rules are consensus constants in waiting.**
+`get_last_locked_block_index_for_tree` (`cryptonote_format_utils.cpp`) decides
+when an output enters the tree.
+
+- It ignores non-coinbase `unlock_time` from `UNLOCK_TIME_DEPRECATION_BLOCK`
+  (3686382). That is a mainnet height, used on every network.
+- It turns time-based locks into heights with `HF_V16_HEIGHT` and
+  `HF_V16_TIMESTAMP`, also mainnet values.
+- The branch uses another timestamp for the same height (§2). Two builds that
+  differ here grow different trees.
+
+### In every build
+
+`Blockchain::handle_block_to_main_chain` and `blockchain_import.cpp` call
+`collect_transparent_amount_commitments` and pass the map to `add_block`.
+`BlockchainDB::add_transaction` throws if the amount of a v2 miner transaction
+is missing from it. A missing v1 amount surfaces only in flagged builds, in
+`get_outs_by_last_locked_block`. So a PR that narrows what the map collects
+can look correct in a default build.
+
+### Carrot on master
+
+`txout_to_carrot_v1` has only `key`. The view tag and anchor are commented
+TODOs, so adding them changes its wire size. It reuses binary tag `0x1` of a
+removed output type that was also 32 bytes, so old bytes still parse.
+`check_output_types` rejects it at every version. `to_output_pair` already
+maps it to `CarrotOutputPairV1`, a type that skips torsion clearing
+(`refutations.md`, "`CarrotOutputPairV1` skips torsion clearing by contract").
+
+### The Rust crate and its pins
+
+`src/fcmp_pp/fcmp_pp_rust` is a static library in every node and wallet.
+
+- **monero-oxide** crates (`helioselene`, `ec-divisors`,
+  `generalized-bulletproofs`, `full-chain-membership-proofs` and
+  `monero-fcmp-plus-plus`) share one git `rev`. Master pins `77788c36`. The
+  branch pins `31c26d96e`.
+- **crates.io** supplies `rand_core`, `multiexp`, `ciphersuite` and
+  `dalek-ff-group`.
+- **`crypto-bigint`** is patched to a branch of a personal fork. Only
+  `Cargo.lock` holds its commit (`architecture.md`).
+- **A `rev` bump** needs matching changes in `src/crypto/generators.cpp`
+  (`subsystems-crypto.md`) and possibly in the hand-written `fcmp++.h`.
+
+In a review checkout, `rust-deps/<repo>/` holds each git dependency at its
+pinned commit. `rust-deps/crates/<name>-<version>/` holds crates.io packages
+that changed. `git -C` is refused there. Use `rg`, or
+`rtool git rust-deps/<repo> log`.
+
+### What the FFI checks, and what it leaves to C++
+
+`fcmp_pp_verify_input_new` checks null pointers, zero inputs or layers, the
+key image count, and `proof_len` against `fcmp_pp_proof_size`. It has no
+production caller yet. The caller must still check:
+
+- **The caps.** It does not compare with `FCMP_PLUS_PLUS_MAX_INPUTS` or
+  `FCMP_PLUS_PLUS_MAX_LAYERS`. In C++ only `fcmp_pp::membership_proof_len`
+  does.
+- **The root's curve.** The layer count's parity decides whether the root is a
+  Selene or a Helios point. A mismatch panics in monero-oxide's
+  `Fcmp::verify`, and the process aborts.
+- **That there is a proof.** An empty batch verifies as true, in Rust and in
+  `rct::batchVerifyFcmpPpProofs`.
+
+The smaller exports check less. The `*_from_bytes` functions check only the
+output pointer. The `*_to_bytes` functions check nothing. `hash_grow_*`
+accepts a null `Slice.buf` only when `len` is 0.
+
+`CurveTrees::outputs_to_leaves` catches a failure of `output_to_tuple` per
+output and skips that output. Its later `fe_batch_invert` failure throws for
+the whole batch.
 
 ---
 
@@ -28,9 +138,9 @@ The consensus layer table and the severity ladder are in `trust-boundaries.md`
 
 **Fork constants (branch).** `src/cryptonote_config.h` sets
 `HF_VERSION_FCMP_PLUS_PLUS` and `HF_VERSION_CARROT` to 17 and `MAX_HF_VERSION`
-to 18. Other v17 rules ride the same fork (`HF_VERSION_REJECT_UNLOCK_TIME`,
+to 18. Other v17 rules ride the same fork: `HF_VERSION_REJECT_UNLOCK_TIME`,
 `HF_VERSION_REJECT_LARGE_EXTRA`, `HF_VERSION_REJECT_MANY_MINER_OUTPUTS`,
-`HF_VERSION_POW_COMMITMENT` and others). The mainnet v17 and v18 rows in
+`HF_VERSION_POW_COMMITMENT` and others. The mainnet v17 and v18 rows in
 `src/hardforks/hardforks.cpp` are marked "Mock values for tests" and sit one
 block after v16. Testnet and stagenet have no v17 row.
 
@@ -43,57 +153,55 @@ block after v16. Testnet and stagenet have no v17 row.
 | Coinbase outputs | `txout_to_tagged_key` | `txout_to_carrot_v1` | `txout_to_carrot_v1` |
 | Ring size | 16 | 16, or 0 for FCMP++ | 0 |
 
-Sources: `Blockchain::check_tx_outputs` ("from v17, allow FCMP++", "from v18,
-allow only FCMP++"), `check_output_types` in `cryptonote_format_utils.cpp`, and
-the mixin block in `Blockchain::check_tx_inputs`.
+The rules sit in three places: `Blockchain::check_tx_outputs`,
+`check_output_types` and the mixin block of `Blockchain::check_tx_inputs`.
 
-**New wire types (branch).**
+**Wire types (branch).**
 
-- `rct::RCTTypeFcmpPlusPlus = 7` (`rctTypes.h`). It keeps BP+ and
-  `p.pseudoOuts`, and adds prunable `reference_block` (varint), `n_tree_layers`
-  (one byte) and `fcmp_pp`, a byte vector of length
-  `fcmp_pp_proof_len(inputs, n_tree_layers)` with no length prefix.
-- `txout_to_carrot_v1 {key, view_tag, encrypted_janus_anchor}`: 3-byte view
-  tag, 16-byte encrypted anchor; amount and commitment stay in `rctSigBase`. It
-  takes binary variant tag `0x1`, formerly `txout_to_scripthash`. **(master)**
-  has the type at `0x1` with `key` only (the other fields are commented TODOs);
-  `check_output_types` rejects it at every version. Adding the fields changes
-  its wire size.
+- `rct::RCTTypeFcmpPlusPlus = 7` keeps BP+ and `p.pseudoOuts`. It adds
+  prunable `reference_block`, `n_tree_layers` and `fcmp_pp`. The last is a
+  byte vector with **no length prefix**; its length is
+  `fcmp_pp_proof_len(inputs, n_tree_layers)`.
+- `txout_to_carrot_v1` gains a 3-byte view tag and a 16-byte encrypted anchor.
+  Amount and commitment stay in `rctSigBase`.
 - `block` gains `fcmp_pp_n_tree_layers` and `fcmp_pp_tree_root`, serialized
-  only when `major_version >= HF_VERSION_FCMP_PLUS_PLUS`.
+  only from `HF_VERSION_FCMP_PLUS_PLUS`.
 - Inputs stay `txin_to_key`, with `amount == 0` and empty `key_offsets`.
 
-**What replaces what (branch).**
+**What the proofs cover (branch).**
 
-- Rings and CLSAG go. One FCMP++ membership proof covers all inputs against the
-  tree root at `reference_block`.
-- Each input gets a spend-authorization-and-linkability (SA/L) proof over a
-  re-randomized input tuple. It proves `O = xG + yT` and binds the key image
-  `L = x·I`.
-- The pseudo-out is the re-randomized commitment `C~`. The balance check still
-  runs in C++ (`rct::verRctSemanticsSimple`).
-- The signed message (`get_pre_mlsag_hash`) covers the prefix hash and
-  `rctSigBase` only. Not the range proof, `reference_block` or `n_tree_layers`.
+- One membership proof covers all inputs, against the tree root at
+  `reference_block`.
+- Each input has a spend-authorization-and-linkability (SA/L) proof over a
+  re-randomized tuple. It proves `O = xG + yT` and binds `L = x·I`.
+- The pseudo-out is the re-randomized commitment `C~`. C++ still checks the
+  balance (`rct::verRctSemanticsSimple`).
+- **The signed message is narrower than for CLSAG.** `get_pre_mlsag_hash`
+  covers the prefix hash and `rctSigBase`. It leaves out the range proof,
+  `reference_block`, `n_tree_layers` and the pseudo-outs.
+- Leaving the pseudo-outs out is not a finding. Each SA/L challenge hashes its
+  own `C~` (`Input::transcript` in monero-oxide). A PR that drops `C~` from
+  that challenge leaves the pseudo-outs unsigned.
 
-**Key image generator (branch).** `crypto::derive_key_image_generator(pub,
-biased, I)` chooses the hash-to-point by **output type**:
-`fcmp_pp::use_biased_hash_to_point` is true for `LegacyOutputPair` (the old
-map, so old outputs keep their key image) and false for `CarrotOutputPairV1`.
-`output_to_tuple` (`curve_trees.cpp`) derives `I` from the **original** output
-key, not the torsion-cleared one. Its comment explains: otherwise a torsioned
-legacy output would have different key images before and after the fork.
+**Key image generator (branch).** `crypto::derive_key_image_generator` picks
+the hash-to-point by **output type**. `fcmp_pp::use_biased_hash_to_point` is
+true for `LegacyOutputPair`, so old outputs keep their key image. It is false
+for `CarrotOutputPairV1`. `output_to_tuple` derives `I` from the **original**
+output key, not the torsion-cleared one. Otherwise a torsioned legacy output
+would have one key image before the fork and another after it. Master's
+`output_to_tuple` already does the same.
 
 **Cross-fork double spend (branch).** A ring signature always uses the biased
-map, so a ring that referenced a Carrot output would give it a second key
-image. `Blockchain::check_tx_inputs` rejects, from v17, any ring transaction
-whose newest ring member is at or above the first FCMP++ height.
+map, so a ring member that is a Carrot output would get a second key image.
+From v17, `Blockchain::check_tx_inputs` rejects a ring transaction whose
+newest ring member is at or above the first FCMP++ height.
 
 Questions:
 
-- Which `HF_VERSION_*` gates each rule, and is each `>=`, `>` or `==`
-  deliberate? v17 must accept both paths.
-- Is the rule gated in parsing as well as validation where it needs to be?
-  `block` branches on the fork; the RCT type branches on its tag.
+- Is each fork comparison (`>=`, `>`, `==`) deliberate? v17 must accept both
+  paths.
+- Is the rule gated in parsing as well as in validation? `block` branches on
+  the fork; the RCT type branches on its tag.
 - Do the mainnet heights still hold test values?
 - Can a ring transaction reach a post-fork output by any path: alt chain, pool
   re-validation, a reorg across the fork height?
@@ -102,100 +210,78 @@ Questions:
 
 ## 2. The curve tree is consensus state
 
-Every node keeps a tree of every spendable output. Leaves are
-`{O.x, O.y, I.x, I.y, C.x, C.y}`; layers alternate Selene and Helios points
-with chunk widths 38 and 18 (`curve_trees.h`); `FCMP_PLUS_PLUS_MAX_LAYERS` is
-12. Two honest nodes must hold the same root at every block, or the chain
-splits.
-
-### What master has (master)
-
-Behind `ENABLE_FCMP_INTEGRATION` (default `OFF`, on in CI `test-ubuntu`):
-`BlockchainDB::add_block` (`blockchain_db.cpp`) calls
-`BlockchainDB::handle_fcmp_tree` → `add_locked_outs` and `advance_tree` →
-`grow_tree`; `BlockchainLMDB::remove_block` calls `BlockchainDB::trim_block`;
-`BlockchainLMDB::remove_output` also deletes from `locked_outputs`. LMDB
-`VERSION` is 7 with `migrate_5_7` and the six tables below; without the flag it
-is 5 and none of this runs. Leaves come from `to_output_pair` and
-`get_outs_by_last_locked_block` (`cryptonote_format_utils.cpp`).
-`get_last_locked_block_index_for_tree` ignores non-coinbase `unlock_time`
-from block 3686382 (`UNLOCK_TIME_DEPRECATION_BLOCK`, mainnet height used on
-every network) and maps time-based unlocks with fixed mainnet v16 constants
-(`HF_V16_HEIGHT`, `HF_V16_TIMESTAMP`). Nothing commits the root to a block
-header or reads `get_tree_root_at_blk_idx` outside `db_lmdb.cpp`.
+Every node keeps a tree of every spendable output. A leaf is
+`{O.x, O.y, I.x, I.y, C.x, C.y}`. Layers alternate Selene and Helios points,
+with chunk widths 38 and 18. Two honest nodes must hold the same root at every
+block, or the chain splits.
 
 ### When an output enters (branch)
 
-- `cryptonote::handle_fcmp_tree` (`blockchain.cpp`) runs after each block.
-  Outputs with the default lock go into the tree through
-  `BlockchainDB::advance_tree`; later ones wait in `locked_outputs`.
-- The default last locked block is block + 9
-  (`get_default_last_locked_block_index`, from
-  `CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE`). The tree runs ahead of the chain: per
-  the comment in `handle_fcmp_tree`, header `n+1` carries the root that spends
-  outputs whose last locked block is `n + 9`.
-- Coinbase outputs follow their `unlock_time` (height + 60) and never count as
-  custom-timelocked (`is_custom_timelocked`).
-- `get_last_locked_block_index` turns old time-based `unlock_time` values into
-  heights with fixed mainnet v15 constants (`hf_v15_time`, `hf_v15_height`).
-  These are consensus constants now. Master's
-  `get_last_locked_block_index_for_tree` uses a different timestamp
-  (`HF_V16_TIMESTAMP`) with the same height; see above.
-- An output that cannot become a leaf is **skipped, not rejected**.
-  `CurveTrees::outputs_to_leaves` catches any throw from `output_to_tuple` (bad
-  encoding, or `O` or `C` equal to identity after torsion clearing) and leaves
-  it out. It is unspendable after the fork.
-- Legacy outputs have torsion cleared (`get_valid_torsion_cleared_point_vartime`).
-  Carrot outputs skip that (`output_checked_for_torsion` is true) because
-  consensus rejects torsion in Carrot `K_o` and `C` through
+- `cryptonote::handle_fcmp_tree` (`blockchain.cpp`) runs after each block, in
+  `handle_block_to_main_chain`. On master the function of that name is a
+  `BlockchainDB` method inside `add_block`.
+- **The tree runs ahead of the chain.** The default last locked block of block
+  `n` is `n + 9`. Header `n + 1` carries the root that spends outputs whose
+  last locked block is `n + 9`. An apparent off-by-nine here is intended.
+- Coinbase outputs follow their `unlock_time` (height + 60).
+  `is_custom_timelocked` returns false for them.
+- `get_last_locked_block_index` maps old time-based locks to heights with
+  `hf_v15_time` and `hf_v15_height`. These are consensus constants.
+- **An output that cannot become a leaf is skipped, not rejected.**
+  `CurveTrees::outputs_to_leaves` drops it when `output_to_tuple` throws: bad
+  encoding, or `O` or `C` equal to the identity after torsion clearing. It is
+  unspendable after the fork.
+- Legacy outputs have torsion cleared. Carrot outputs skip that, because
+  consensus rejects torsion in Carrot `K_o` and `C` first. The check is
   `rct::verPointsForTorsion`, called from `ver_non_input_consensus` and
   `Blockchain::validate_miner_transaction`.
-- A coinbase needs at least one output from the fork, and already from the
+- A coinbase needs at least one output from the fork on, and already from the
   first coinbase whose `unlock_time` reaches the fork height. The comment in
-  `validate_miner_transaction` says this keeps every usable tree root unique.
+  `validate_miner_transaction` says this keeps every usable root unique.
 
 ### Storage, migration, reorgs (branch)
 
-- New LMDB tables (`db_lmdb.cpp`): `locked_outputs`, `leaves`, `layers`,
-  `tree_edges`, `tree_meta`, `timelocked_outputs`. DB `VERSION` goes from 5
-  to 6 on the branch; master uses 7 (`migrate_5_7`) under the build flag.
 - `migrate_5_6` builds the tree from all existing outputs in two resumable
-  steps, ending in `advance_tree` per block, so it shares the code above.
-- `BlockchainLMDB::remove_block` calls `BlockchainDB::trim_block`, which trims
-  to the previous block's `n_leaf_tuples` and puts trimmed outputs back in
-  `locked_outputs`.
-- `Blockchain::create_block_template` refuses alt-chain templates after the
-  fork: the daemon builds no tree for alt chains. An alt block's header root is
-  checked only when a reorg applies it.
+  steps. It ends in `advance_tree` per block, so it shares the code above.
+- `BlockchainDB::trim_block` trims to the previous block's `n_leaf_tuples`. It
+  puts the trimmed outputs back in `locked_outputs`.
+- The daemon builds no tree for alt chains. `create_block_template` therefore
+  refuses alt-chain templates after the fork. An alt block's header root is
+  checked only when a reorg applies it, which is not a missing check.
 
 ### What a transaction references (branch)
 
-`get_fcmp_tx_tree_root` (`blockchain.cpp`) requires `reference_block < height`,
-`reference_block + 1 >=` the first FCMP++ height, and `n_tree_layers` equal to
-the stored layer count at that block (commented "IMPORTANT!"; the proof size
-depends on it). There is no maximum age. Weight uses a fixed 7 layers
-(`get_fcmp_pp_transaction_weight_v1`, reasons in its comment).
-`handle_block_to_main_chain` checks the header root and layer count against the
-DB.
+`get_fcmp_tx_tree_root` (`blockchain.cpp`) requires:
+
+- `reference_block < height`, and `reference_block + 1` at or above the first
+  FCMP++ height;
+- `n_tree_layers` equal to the stored count at that block. The proof size
+  depends on it.
+
+There is no maximum age. Weight always assumes 7 layers; the comment in
+`get_fcmp_pp_transaction_weight_v1` gives the reasons.
+`handle_block_to_main_chain` checks the header root and layer count against
+the DB.
 
 Questions:
 
-- Does every node classify every historical output the same way (valid,
-  cleared, skipped), including invalid points and coinbase outputs that never
-  had a torsion check?
+- Does every node classify every historical output the same way: valid,
+  cleared or skipped? Include invalid points and coinbase outputs that never
+  had a torsion check.
 - Is leaf order fixed by the chain alone (`unified_id`), not by threads,
   hash-map order or batch boundaries?
-- Do `get_valid_torsion_cleared_point_vartime` (daemon) and
-  `get_valid_torsion_cleared_point_fast_vartime` (wallet `TreeCache`) accept the
-  same points and return the same bytes?
+- Do the two torsion routines agree? The daemon tree uses
+  `get_valid_torsion_cleared_point_vartime`. The wallet `TreeCache` asks for
+  `get_valid_torsion_cleared_point_fast_vartime`, whose own comment calls the
+  fast check a risky optimization. A PR that lets the daemon use it is a
+  consensus change.
 - After popping N blocks and re-adding them, is every table byte-identical?
-  Cover a layer boundary, an empty-growth block, the fork height, and outputs
-  moving between `locked_outputs` and the tree.
+  Cover a layer boundary, a block that adds no leaf, the fork height, and
+  outputs moving between `locked_outputs` and the tree.
 - Is the migration result equal to a fresh sync, at any kill point?
 - Can a Carrot output enter the tree without `verPointsForTorsion` having run?
   `ver_non_input_consensus` is skipped below the fast-sync height
-  (`trust-boundaries.md` §9); `refutations.md` explains why the skip in
-  `output_to_tuple` depends on that check.
+  (`trust-boundaries.md` §9).
 - `reference_block` is outside the signed hash. What keeps a relayer from
   changing it, and so the txid, without breaking the proof? Does the PR keep
   tree roots unique per block?
@@ -208,46 +294,43 @@ Questions:
 
 | Check | Where |
 |---|---|
-| Proof length; 1–128 inputs (`FCMP_PLUS_PLUS_MAX_INPUTS`); 1–12 layers | `serialize_rctsig_prunable`, `is_canonical_fcmp_plus_plus_layout`, `verRctSemanticsSimple` (C++) |
-| ≤ 16 outputs; outputs strictly ascending by key | `is_canonical_fcmp_plus_plus_layout`, `check_transaction_output_pubkeys_order` (C++) |
+| Proof length; 1 to 128 inputs; 1 to 12 layers | `serialize_rctsig_prunable`, `is_canonical_fcmp_plus_plus_layout`, `verRctSemanticsSimple` (C++) |
+| At most 16 outputs; outputs strictly ascending by key | `is_canonical_fcmp_plus_plus_layout`, `check_transaction_output_pubkeys_order` (C++) |
 | Balance, BP+ | `rct::verRctSemanticsSimple` (C++) |
 | Key image domain, uniqueness, descending order, not spent | `core::check_tx_semantic`, `Blockchain::check_tx_inputs` (C++) |
 | `reference_block`, `n_tree_layers` | `get_fcmp_tx_tree_root` (C++) |
 | Expanded key images equal `vin` | `check_fcmp_pp_expanded_tx` (C++) |
 | Membership and all SA/L proofs | `fcmp_pp_verify` in `fcmp_pp_rust/src/lib.rs` (Rust) |
 
-Rust decodes key images and input points with `Ed25519::read_G`, which through
-`dalek-ff-group` rejects non-canonical and torsioned points. The C++ checks run
-first and must reject the same set, or the key image stored in the DB could
-differ from the one the proof binds.
+Rust decodes key images and input points with `Ed25519::read_G`, which rejects
+non-canonical and torsioned points. The C++ checks run first and must reject
+the same set. Otherwise the key image in the DB could differ from the one the
+proof binds.
 
 ### FFI contracts (branch)
 
-- `fcmp_pp_verify_input_new` trusts `proof_len`; it only `debug_assert`s it.
-  Every caller must check the length first. **(master)** returns `-4` when
-  `proof_len != fcmp_pp_proof_size(n_inputs, n_tree_layers)`, but checks
-  neither `FCMP_PLUS_PLUS_MAX_INPUTS` nor `FCMP_PLUS_PLUS_MAX_LAYERS`.
-- It dereferences the tree-root pointer unchecked;
-  `collect_fcmp_pp_tx_verify_input` checks the root is not null.
-- Both Cargo profiles set `panic = "abort"` and `overflow-checks = true`. A
-  panic or overflow reachable from a relayed transaction aborts every node it
-  reaches. Look for `unwrap`, `expect`, indexing and length arithmetic.
+- `fcmp_pp_verify_input_new` trusts `proof_len` and only `debug_assert`s it.
+  Every caller must check the length first. Master returns an error instead.
+- It does not check the tree-root and pseudo-out pointers.
+  `collect_fcmp_pp_tx_verify_input` checks that the root is not null.
+- `panic = "abort"` and `overflow-checks = true` hold here too. A panic that a
+  relayed transaction can reach aborts every node it reaches. Look for
+  `unwrap`, `expect`, indexing and length arithmetic.
 - Batch weights come from `OsRng`. Honest proofs must pass whatever the draw.
 
 ### Batching, caching, cost (branch)
 
 - `batch_ver_fcmp_pp_consensus` verifies a block's unverified FCMP++
-  transactions together; `rct::batchVerifyFcmpPpProofs` spreads them over the
-  thread pool by input count. One bad proof fails its batch. **(master)** has
-  `rct::batchVerifyFcmpPpProofs` and `fcmp_pp::verify` (`src/fcmp_pp/verify.cpp`)
-  with test callers only.
-- `make_input_verification_id(txid, tree_root, n_tree_layers)` marks a verified
-  transaction; a matching ID skips re-verification. `tx_pool`'s
-  `expect_invalid_tx_inputs` uses it to stop relaying transactions a reorg has
-  invalidated.
-- Cost grows with inputs and layers. Caps: 128 inputs,
-  `FCMP_PLUS_PLUS_MAX_TX_WEIGHT` (178063). Fee follows weight, which assumes 7
-  layers.
+  transactions together. `rct::batchVerifyFcmpPpProofs` spreads them over the
+  thread pool by input count. One bad proof fails its batch.
+- `make_input_verification_id(txid, tree_root, n_tree_layers)` marks a
+  verified transaction. A matching ID skips re-verification.
+- `expect_invalid_tx_inputs` in `tx_pool.cpp` uses that ID to stop relaying
+  transactions that a reorg invalidated. It acts only from v18, because
+  `max_used_block_height` means `reference_block` only for FCMP++.
+- Cost grows with inputs and layers. The caps are 128 inputs and
+  `FCMP_PLUS_PLUS_MAX_TX_WEIGHT`. The fee follows weight, which assumes 7
+  layers whatever the real depth.
 
 Questions:
 
@@ -259,69 +342,99 @@ Questions:
 - Is worst-case verification bounded per byte of fee? Can a peer make a node
   verify one expensive proof twice, with another `reference_block` or across a
   reorg?
-- Does a `Cargo.lock` or monero-oxide `rev` bump come with matching changes to
-  `fcmp++.h` and `src/crypto/generators.cpp` (`subsystems-crypto.md`)?
+- Does a monero-oxide `rev` bump come with the changes "On master" lists?
 
 ---
 
 ## 4. Carrot addressing and scanning
 
-Carrot is the output format for FCMP++: `src/carrot_core` (protocol) and
-`src/carrot_impl` (transaction glue, devices, serialization) on the branch,
-using the `external/mx25519` submodule (`tevador/mx25519`) for X25519.
+Carrot is the output format for FCMP++. On the branch, `src/carrot_core` holds
+the protocol and `src/carrot_impl` the transaction glue, devices and
+serialization.
+
+**The branch implements an older specification text.** Section and step
+numbers in this file and in `audits-fcmp-carrot.md` follow the text of
+2026-09-21 (`4acb810` in `jeffro256/carrot`), which the branch implements. A
+revision merged on 2026-12-02 (`4ab4373`) changes the transcripts:
+
+| | 2026-09-21 text and branch | Revised text |
+|---|---|---|
+| Special enotes, special Janus anchor | external self-sends in 2-output transactions | withdrawn, for sender privacy |
+| `enote_type` | input to `k_a` | input to `s_sr^ctx` |
+| Anchor mask `m_anchor` | from `s_sr^ctx` | from `s_sr` and the input context |
+| Internal enotes, legacy key hierarchy | none | keyed by `k_v` |
+| External scan accepts | `payment` and `change` | `payment` only |
+
+Ask which text a PR implements. A PR that brings the special enotes to master
+implements a withdrawn rule. If a PR follows only part of the revision, sender
+and receiver derive different keys and the wallet misses the enote.
 
 ### The enote (branch)
 
-On chain: `K_o`, view tag, encrypted anchor, `C_a` in `outPk`, an 8-byte
-encrypted amount in `ecdhInfo`. X25519 ephemeral keys `D_e` go in `tx_extra`:
-one shared key (one output, or two outputs with the same `D_e`), else one per
-output (`store_carrot_ephemeral_pubkeys_to_extra`). `store_carrot_to_transaction_v1`
-always writes an 8-byte encrypted payment ID. A transaction counts as Carrot by
-its first output's type (`carrot::is_carrot_transaction_v1`); consensus makes
-all outputs share one type. Every derivation is keyed Blake2b over a fixed
-transcript (`hash_functions.cpp`, `transcript_fixed.h`, separators in
-`carrot_core/config.h`).
+- On chain: `K_o`, view tag and encrypted anchor in the output, `C_a` in
+  `outPk`, an 8-byte encrypted amount in `ecdhInfo`.
+- X25519 ephemeral keys `D_e` go in `tx_extra`. One output, or two outputs
+  with the same `D_e`, share one key. Otherwise there is one per output
+  (`store_carrot_ephemeral_pubkeys_to_extra`).
+- `store_carrot_to_transaction_v1` always writes an encrypted payment ID.
+- `carrot::is_carrot_transaction_v1` looks at the first output only. That is
+  enough because consensus makes all outputs share one type.
+- Every derivation is Blake2b over a fixed transcript with a separator from
+  `carrot_core/config.h`. All but one are keyed by a secret. The exception is
+  `d_e` (`make_carrot_enote_ephemeral_privkey`), whose secret, the anchor, is
+  in the transcript.
+- **Short outputs are not truncations.** `derive_bytes_3`, `_8` and `_16` set
+  the Blake2b digest length, which changes the hash. The spec writes `[:3]`
+  and `[:16]`. A second implementation that truncates a 32-byte digest finds
+  no enotes.
 
 ### X25519 (branch)
 
-- mx25519 does **not** clamp; its header says it differs from RFC 7748. Carrot
-  calls `mx25519_scmul_base_unclamped` and `mx25519_scmul_key_unclamped`.
-  Adding clamping, or swapping the library, changes every shared secret.
-- It picks portable, ARM64, AMD64 or AMD64-MULX code at run time. All must give
-  identical bytes. No consensus check uses X25519; the daemon uses it only to
-  build a Carrot coinbase (`construct_miner_tx`). A mismatch hides funds; it
-  does not split the chain.
+- **mx25519 does not clamp.** Its header says it differs from RFC 7748. Carrot
+  calls the `_unclamped` functions. Adding clamping, or swapping the library,
+  changes every shared secret.
+- It picks portable, ARM64 or AMD64 code at run time. All must give identical
+  bytes. No consensus check uses X25519; the daemon uses it only to build a
+  Carrot coinbase (`construct_miner_tx`). A mismatch hides funds. It does not
+  split the chain.
 - The sender rejects an address view key outside the prime-order subgroup
-  (`try_make_carrot_shared_key_sender`, `verify_point_is_in_main_subgroup`)
-  and uses no cofactor.
-- The receiver computes `k_v · D_e` with no check on `D_e`
-  (`try_make_carrot_shared_key_receiver`). Rejecting a crafted `D_e` is left to
-  the amount-commitment and Janus checks.
+  (`try_make_carrot_shared_key_sender`) and uses no cofactor.
+- **The receiver does not check `D_e`.** For a small-order `D_e` the shared
+  secret can be zero, so the view tag and the amount commitment can both
+  match. Only the Janus check rejects such an enote, so a change that skips it
+  for external enotes is a finding. A review asked for an explicit check
+  (`audits-fcmp-carrot.md` §3.5).
 
 ### What the scan checks (branch)
 
 `try_scan_carrot_enote_external_receiver` (`scan.cpp`, helpers in
-`scan_unsafe.cpp`): view tag; recover `K_s^j' = K_o - k_g^o G - k_t^o T`;
-decrypt the amount and match `C_a` as PAYMENT or CHANGE; Janus check by
-recomputing `D_e` from the anchor (with the payment ID, then with a null one),
-else the special anchor keyed by `k_v`. The wallet then requires `K_s^j'` in
-its subaddress map (`wallet/scanning_tools.cpp`). Internal enotes use the
-view-balance secret and have no Janus check. Coinbase enotes go only to main
-addresses, have `k_a = 1`, and take only the normal Janus check.
+`scan_unsafe.cpp`) works in this order:
 
-- **Burning bug.** The input context (`'R' || first key image`, or
-  `'C' || height` for coinbase) feeds the view tag and shared secret, so one
-  `K_o` cannot scan as spendable in two transactions. Strictly ascending `K_o`
-  rules out duplicates within one. wallet2 also keeps its old duplicate-key
-  handling ("check for burning bug").
-- **Janus attack.** Mixing keys from two of the victim's addresses should fail
-  the Janus check (spec §9.1.5; `janus_protection_*` in
-  `tests/unit_tests/carrot_core.cpp`).
-- **Payment IDs** are bound into `d_e`, so the Janus check confirms them. At
-  most one integrated destination per transaction
+1. Match the view tag. Recover `K_s^j' = K_o - k_g^o G - k_t^o T`.
+2. Decrypt the amount. Match `C_a` as `PAYMENT`, then as `CHANGE`.
+3. Janus check: recompute `D_e` from the anchor, with the payment ID and then
+   with a null one. Failing both, compare the special anchor keyed by `k_v`.
+4. The wallet then requires `K_s^j'` in its subaddress map
+   (`wallet/scanning_tools.cpp`).
+
+Internal enotes use the view-balance secret and have no Janus check. Coinbase
+enotes go only to main addresses and take only the normal Janus check. Their
+mask `k_a` is 1, so the commitment proves nothing. The scan must match
+`K_s^j'` against the main spend keys instead.
+
+- **Burning bug.** The input context is `'R' || first key image`, or
+  `'C' || height` for coinbase. It feeds the view tag and the shared secret,
+  so one `K_o` cannot scan as spendable in two transactions. Strictly
+  ascending `K_o` rules out duplicates within one. wallet2 also keeps its old
+  duplicate-key handling.
+- **Janus attack.** Mixing keys from two of the victim's addresses must fail
+  the Janus check. `janus_protection_*` in `tests/unit_tests/carrot_core.cpp`
+  covers it.
+- **Payment IDs** are bound into `d_e`, so the Janus check confirms them. A
+  transaction has at most one integrated destination
   (`get_output_enote_proposals`).
 
-### Keys and tiers
+### Keys and tiers (branch)
 
 Spec §5, `carrot_core/account_secrets.cpp`:
 
@@ -332,23 +445,20 @@ Spec §5, `carrot_core/account_secrets.cpp`:
 | `s_vb` + public `K_ps` | all of the above, internal enotes and key images |
 | `k_ps` with `k_gi` | spend (`y` in SA/L) |
 
-**Branch status.** wallet2 runs only the legacy hierarchy under Carrot:
-`get_view_balance_secret_device` and `get_carrot_address_device` return empty
-(`@TODO: Carrot`) and `get_spend_device` passes `(k_s, null)`, so it makes no
-internal enotes. FCMP++/Carrot multisig throws "unimplemented". Address
-prefixes are unchanged; an address is still two Ed25519 keys.
+wallet2 runs only the legacy hierarchy under Carrot.
+`get_view_balance_secret_device` and `get_carrot_address_device` return empty,
+and `get_spend_device` passes `(k_s, null)`. So it makes no internal enotes.
+FCMP++/Carrot multisig throws "unimplemented". Address prefixes are unchanged.
 
 Questions:
 
 - Does a change to a transcript, separator, integer width or byte order update
-  `tests/unit_tests/carrot_convergence.cpp`? An unchanged vector after a format
-  change means the test does not cover it.
+  `tests/unit_tests/carrot_convergence.cpp`? If a format change leaves every
+  vector unchanged, no test covers it.
 - Is every point from the chain or `tx_extra` decoded by a function that
   rejects bad encodings, with the result checked?
-- Does an enote that passes the view tag but fails the commitment or both Janus
-  checks still get rejected?
-- Do two self-sends sharing `D_e` still have different enote types (spec
-  §7.8.4)? Same type gives the same `K_o`.
+- Do two self-sends that share `D_e` still have different enote types? The
+  same type gives the same `K_o`.
 - When wallet2 adopts the new hierarchy, does each tier get only its own
   secrets? A view-only wallet must not hold `k_ps`.
 - Around the fork, does the wallet scan legacy and Carrot outputs, and both
@@ -361,32 +471,34 @@ Questions:
 ### What the wallet keeps (branch)
 
 `fcmp_pp::TreeCache` (`tree_cache.{h,cpp}`) holds paths for the wallet's own
-outputs and the tree's last chunks, grown from downloaded blocks. On restore
-from a height, `/get_blocks.bin` returns `init_tree_sync_data` (start block,
-`n_leaf_tuples`, last path, locked outputs) and `TreeCache::init` starts from
-it. `scan_tx` fetches paths with `/get_path_by_unified_id.bin`
-(`wallet2::handle_needed_path_data`) and checks each with
-`CurveTrees::audit_path`: the output is in the leaf chunk and each hash is in
-the layer above.
+outputs and the tree's last chunks, grown from downloaded blocks. Two calls
+take tree data from the daemon instead of building it:
+
+- On restore from a height, `/get_blocks.bin` returns `init_tree_sync_data`.
+  `TreeCache::init` starts from it.
+- `scan_tx` fetches paths with `/get_path_by_unified_id.bin`.
+  `CurveTrees::audit_path` checks each one: the output is in the leaf chunk,
+  and each hash is in the layer above. The leaf count comes from the daemon,
+  and the path's root is not compared with the wallet's root.
 
 ### Building a transaction (branch)
 
 In `wallet/tx_builder.cpp`, `reference_block` is the wallet tree's tip
-(`n_synced_blocks() - 1`) and the root comes from `TreeCache::get_tree_root`.
-The wallet runs `ver_non_input_consensus` and checks each SA/L proof before
-returning. Re-randomization (`rerandomize_output`) and SA/L proving use
-`OsRng`; hot/cold signing derives re-randomization scalars from a seed
-(`wallet/hot_cold.cpp`, "Carrot Hot-cold rerandomization scalar").
+(`n_synced_blocks() - 1`). The wallet runs `ver_non_input_consensus` and
+checks each SA/L proof before returning. Re-randomization and SA/L proving
+draw from `OsRng`. Hot/cold signing instead derives the re-randomization
+scalars from a shared seed (`wallet/hot_cold.cpp`), so both sides must derive
+the same bytes.
 
-### What a malicious daemon can still do
+### What a malicious daemon can still do (branch)
 
 Decoy selection is gone. These remain:
 
-- **Wrong tree.** Bad `init_tree_sync_data` or bad blocks give a root no honest
-  node holds, and the spend fails. Does the wallet compare its root with the
-  header's `fcmp_pp_tree_root`?
-- **Ownership by query.** A path request by `unified_id` names an owned output.
-  So would any new per-output RPC.
+- **Wrong tree.** Bad `init_tree_sync_data` or bad blocks give a root that no
+  honest node holds, and the spend fails. Nothing in `src/wallet` reads the
+  header's `fcmp_pp_tree_root`, so the wallet does not notice earlier.
+- **Ownership by query.** A path request by `unified_id` names an owned
+  output. So would any new per-output RPC.
 - **Timing.** `reference_block` records how far the wallet had synced. It is
   on chain for good.
 - **Fee.** Still from daemon fee data (`trust-boundaries.md` §4).
@@ -397,7 +509,8 @@ Questions:
 - Is daemon tree data checked against something the daemon cannot choose?
 - Does a reorg below the wallet's tree tip restore its cache exactly?
 - Is every new RPC bounded on the restricted port, like
-  `MAX_RESTRICTED_PATHS_COUNT` (50)?
+  `MAX_RESTRICTED_PATHS_COUNT`? The wallet's `N_PATHS_PER_REQ` must not exceed
+  that cap, or requests to restricted nodes fail.
 - Does a change to the `reference_block` choice keep it the same for all
   wallets in the same state?
 - Does the PR send the daemon a key image, path or output ID it did not send
@@ -407,33 +520,34 @@ Questions:
 
 ## 6. Checklist for any FCMP++/Carrot PR
 
-1. **Fork gating.** Each new rule names its `HF_VERSION_*`; v16, v17, v18
-   behave as in §1; parsing and validation agree.
+1. **Fork gating.** Each new rule names its `HF_VERSION_*`. v16, v17 and v18
+   behave as in §1. Parsing and validation agree.
 2. **One key image per output.** Legacy: biased generator from the original
    key. Carrot: unbiased. No ring references a post-fork output.
-3. **Tree determinism.** Same chain, same root, on every node, thread count and
-   platform, through migration, sync and reorg.
-4. **Leaf validity.** Torsion clearing, identity checks and skip rules match in
-   daemon, migration and wallet.
-5. **Reference binding.** `n_tree_layers` matches the DB at `reference_block`;
-   proof size follows from `(inputs, n_tree_layers)` before Rust sees a byte.
-6. **No reachable abort.** No Rust panic or overflow from transaction bytes; no
-   C++ `assert` guarding transaction data.
-7. **Cost.** Worst-case verification bounded by weight and fee; caches key on
+3. **Tree determinism.** Same chain, same root, on every node, thread count
+   and platform, through migration, sync and reorg.
+4. **Leaf validity.** Torsion clearing, identity checks and skip rules match
+   in daemon, migration and wallet.
+5. **Reference binding.** `n_tree_layers` matches the DB at `reference_block`.
+   Proof size follows from `(inputs, n_tree_layers)` before Rust sees a byte.
+6. **No reachable abort.** No Rust panic or overflow from transaction bytes.
+   No C++ `assert` guards transaction data.
+7. **Cost.** Weight and fee bound the worst-case verification. Caches key on
    the root as well as the txid.
 8. **Canonical encodings.** C++ and Rust accept the same key images and points
    (`trust-boundaries.md` §9).
 9. **Carrot binding.** Input context, commitment and Janus checks gate every
-   scan; `K_o` unique and torsion-free.
-10. **Wallet trust.** Daemon data checked before use; no new request reveals
-    owned outputs or key images.
-11. **Tests.** Format changes update `carrot_convergence.cpp`; tree changes add
-    a pop-and-replay test. Branch tests: `tests/unit_tests/curve_trees.cpp`,
-    `tree_cache.cpp`, `fcmp_pp.cpp`, `carrot_*.cpp`, `wallet_scanning.cpp`,
-    `wallet_tx_builder.cpp`.
+   external scan. `K_o` is unique and torsion-free. The PR names its spec
+   text.
+10. **Wallet trust.** Daemon data is checked before use. No new request
+    reveals owned outputs or key images.
+11. **Tests.** Format changes update `carrot_convergence.cpp`. Tree changes
+    add a pop-and-replay test. The branch has tests to port:
+    `curve_trees.cpp`, `tree_cache.cpp`, `fcmp_pp.cpp`, `carrot_*.cpp`,
+    `wallet_scanning.cpp` and `wallet_tx_builder.cpp` in `tests/unit_tests`.
 
-**Rating.** Use `trust-boundaries.md` "Severity" with modifier 5 (staged code
-is rated as it will run):
+**Rating.** Use `trust-boundaries.md` "Severity" with modifier 5: staged code
+is rated as it will run.
 
 - Two key images for one output, a forged proof accepted, a skipped balance
   check: CRITICAL.
@@ -444,5 +558,5 @@ is rated as it will run):
   it.
 - A malicious daemon hiding funds or corrupting the wallet's tree: HIGH or
   MEDIUM, by effect.
-- A leak written on chain, such as a `reference_block` fingerprint: HIGH
-  (permanence raises it).
+- A leak written on chain, such as a `reference_block` fingerprint: HIGH.
+  Permanence raises it.

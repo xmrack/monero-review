@@ -1,508 +1,394 @@
 # Node subsystems
 
-Directory-by-directory for everything `monerod` is made of. For each: what it
-owns, the files that carry it, the invariants a change must preserve, and the
-traps — the things that make a competent reader draw the wrong conclusion.
+The contracts and traps of each part of `monerod`: what a change must keep,
+and where a competent reader draws the wrong conclusion. It is not a tour.
+Files, signatures and command lists are left to the source.
 
-Wallet subsystems are in `subsystems-wallet.md`; crypto in
-`subsystems-crypto.md`; the end-to-end paths through all of these are in
-`flows.md`.
+Other files own the neighbouring facts. `flows.md` has the order of steps
+across subsystems and the numeric limits on each path.
+`errors-and-concurrency.md` has lock order, threads and strands. `macros.md`
+has macro expansions. `privacy-and-network.md` has relay, zones and peer
+selection. `subsystems-wallet.md` and `subsystems-crypto.md` cover the rest.
 
-Verified against master `ef78ff3d` (2026-11-13). Symbols confirmed by grep; cited by file
-and enclosing function or symbol, not line number.
+Checked against master `3a81cc80b` (2026-12-28). Claims cite a file and a
+symbol, not a line number.
 
 ---
 
 ## `contrib/epee/include/storages/` — portable_storage, the wire DOM
 
-Every P2P payload and every RPC request and response passes through here. It
-is a `boost::variant` DOM with hand-written binary and JSON back ends, driven
-by the `KV_SERIALIZE` macro family.
+Every P2P payload and every HTTP RPC body passes through here, as binary or
+JSON.
 
-**Files.** `portable_storage_base.h` is the object model (`section` is just a
-struct around `std::map<std::string, storage_entry> m_entries`); `portable_storage_from_bin.h` is the
-binary parser — header-only, and the primary untrusted-input
-surface; `portable_storage_from_json.h` is a hand-rolled JSON parser (**not**
-rapidjson); `portable_storage_val_converters.h` range-checks every scalar
-conversion; `portable_storage_template_helper.h` is the public façade
-(`load_t_from_binary`, `load_t_from_json`, …).
+**Where the bounds live.** `portable_storage_from_bin.h` is the untrusted
+binary parser. All its bounds sit in `throwable_buffer_reader`, and all throw.
 
-**Where bounds live.** All of them are in `throwable_buffer_reader`, and all
-throw rather than return:
-
-- `read(void*, count)` — refuses to read past the remaining input.
-- `read_ae<T>()` — `size <= m_count / ps_min_bytes<T>::strict` *before*
-  `reserve()`. The bound is proportional to bytes that actually arrived.
-- `RECURSION_LIMITATION()` — an RAII counter at the top of every method, limit
-  100 (`EPEE_PORTABLE_STORAGE_RECURSION_LIMIT_INTERNAL`).
-- `max_objects` / `max_fields` / `max_strings` — **only when a `limits_t` is
-  passed.** See "Three limit regimes" in `flows.md`; the defaults are
-  `SIZE_MAX`.
+- `read_ae<T>` requires `size <= m_count / ps_min_bytes<T>::strict` before
+  `reserve()`. The bound is proportional to bytes that arrived.
+- `ps_min_bytes<T>::strict` is 1 for `section`, so for it the proportional
+  bound permits a count equal to the whole remaining input.
+- The object, field and string caps apply only when the caller passes a
+  `limits_t`. Without one they are `SIZE_MAX`. See "Three limit regimes on one
+  parser" in `flows.md`.
+- The recursion limit of 100 counts calls, not nesting. One nested object
+  costs three calls, so about 33 levels are possible.
 
 **Traps.**
 
-- **The (de)serializers do not exist in the source.** `store`, `_load`, `load`
-  and `serialize_map<is_store, t_storage>` are emitted by
-  `BEGIN_KV_SERIALIZE_MAP()`. Grep for the field name, not the function.
-- **`KV_SERIALIZE_N` discards its result.** The macro body is a bare
-  expression statement — no `if`, no `return`. A missing field, or a non-object
-  where an object is expected, leaves the member unchanged and parsing
-  continues. A scalar that does not convert to the member's type throws
-  (`ASSERT_AND_THROW_WRONG_CONVERSION`, `portable_storage_val_converters.h`).
-- **`load` and `_load` are different.** `load` wraps `serialize_map` in
-  try/catch and logs "Exception on unserializing"; `_load` does not catch, and
-  nested objects go through `_load`.
-- **`store()` is declared `const` and is not** — it `const_cast`s `*this` and
-  runs the same non-const `serialize_map` body.
-- **`load_from_binary` does not check that the input was consumed.** The body
-  (`contrib/epee/src/portable_storage.cpp`) ends
-  `buf_reader.read(m_root); return true;//TODO:`. Trailing bytes after a
-  valid message are ignored.
-- **Duplicate keys are rejected on the binary path and accepted on the JSON
-  path** (a repeated scalar key: last one wins; a repeated object key is
-  merged into the existing section via `open_section`). The binary check is a `lower_bound` comparison in
-  `read(section&)`.
-- `ps_min_bytes<T>::strict` is 1 for `section`, so for it the proportional
-  bound permits a count equal to the whole remaining input.
-- **Nested arrays are rejected on the binary path.**
-  `load_storage_array_entry` has no `SERIALIZE_TYPE_ARRAY` case and throws
-  "unknown entry_type code"; `read_ae` `static_assert`s it is never
-  instantiated for `array_entry`.
-- On a 32-bit build, `read_varint`'s `v` is a `size_t`, so the 64-bit marker
-  branch truncates before the shift.
-- epee's JSON parser is hand-written. Do **not** assume rapidjson semantics
-  (number handling, duplicate keys, UTF-8 validation). It has its own depth
-  bound, `EPEE_JSON_RECURSION_LIMIT_INTERNAL` (100) in `run_handler`, and no
-  object/field/string limits at all.
+- **A missing field is not always "unchanged".** `KV_SERIALIZE_N` discards the
+  result of the load, so a missing scalar or object keeps its old value. A
+  missing container is emptied: the loaders in
+  `keyvalue_serialization_overloads.h` call `clear()` before the lookup.
+- **A POD-as-blob container with a bad length loads as empty.** When the blob
+  size is not a multiple of the element size,
+  `KV_SERIALIZE_CONTAINER_POD_AS_BLOB` logs and continues. The handler sees an
+  empty vector, not a parse error.
+- **Wrong types differ.** A scalar that does not convert throws
+  (`ASSERT_AND_THROW_WRONG_CONVERSION`). A non-object where an object is
+  expected is ignored.
+- **`load_from_binary` ignores trailing bytes.** It ends with
+  `return true;//TODO:` (`contrib/epee/src/portable_storage.cpp`). The JSON
+  loader rejects trailing text but accepts an all-whitespace body as an empty
+  object.
+- **Duplicate keys are rejected in binary and accepted in JSON.** In JSON the
+  last scalar wins and a repeated object is merged into the first.
+- **Nested arrays are rejected on both paths.**
+- **The JSON parser is hand-written.** Do not assume rapidjson behaviour for
+  numbers, duplicate keys or UTF-8. It has a depth limit of 100
+  (`EPEE_JSON_RECURSION_LIMIT_INTERNAL`) and no count limits at all.
+
+`store`, `load` and `_load` are generated by macros, and only `load` catches.
+See `macros.md`.
 
 ---
 
 ## `contrib/epee/include/net/` — Levin, the TCP server, HTTP, TLS
 
-The transport under both P2P and RPC.
+The transport under both P2P and RPC. The two strands, `m_state.lock`, the
+write queue and teardown are in `errors-and-concurrency.md`. HTTP limits and
+status codes are in `flows.md` §4.
 
-**The Levin frame** (`levin_base.h`): `struct bucket_head2` carries
-`m_signature` (`LEVIN_SIGNATURE` = `0x0101010101012101LL`), `m_cb` — a
-`uint64_t` body length straight off the wire — plus command, flags and
-protocol version. `LEVIN_DEFAULT_MAX_PACKET_SIZE` is 100 MB after the
-handshake; 256 KiB before it. `m_max_packet_size` is a public
-`std::atomic<uint64_t>` that flips at handshake.
+**Levin contracts** (`levin_protocol_handler_async.h`).
 
-**The server** (`abstract_tcp_server2.inl` — an implementation, not a
-fragment): `boosted_tcp_server` with a boost::asio io_context, per
-connection **two strands** — `m_strand` serializing socket reads and writes,
-`connection_basic::strand_` serializing protocol-handler work. `handle_read`
-posts to the second strand specifically so queued writes cannot deadlock
-against it; the comment says so.
+- **The packet limit rises at handshake, at different points.** It goes from
+  256 KiB to 100 MB (`m_max_packet_size`). The initiator raises it when it
+  sends the handshake. The responder raises it only after its handler ran and
+  `handshake_complete()` is true.
+- **A response is accepted only in order.** Its command must match the front
+  of `m_invoke_response_handlers` (`validate_response_command`). An
+  unsolicited response closes the connection.
+- **A second cap applies per command** (`get_max_bytes`), checked against the
+  header length. See the protocol handler section below.
 
-**The HTTP server** (`http_protocol_handler.inl`) is a hand-written state
-machine. It is where total request size is bounded — `m_bytes_read` against
-`m_max_content_length` in `handle_buff_in`, set to `MAX_RPC_CONTENT_LENGTH`
-(1048576) for the daemon (`core_rpc_server::init`) and 100× that for
-wallet-rpc — plus `HTTP_MAX_URI_LEN` (9000) and `HTTP_MAX_HEADER_LEN`
-(100000). Request bodies are framed only by `Content-Length`:
-`parse_cached_header` rejects any `Transfer-Encoding` header and repeated
-`Content-Length` headers that disagree, and `get_len_from_content_lenght`
-rejects a comma-listed value whose entries disagree.
+**Connection contracts** (`abstract_tcp_server2.inl`, which is the
+implementation and not a fragment).
 
-**Traps.** The connection filter (`is_remote_host_allowed`) and connection
-limit (`is_host_limit`) are virtuals called from
-`connection<T>::start_internal` (`abstract_tcp_server2.inl`) before
-`handle_recv` sees any bytes; the limit applies only to inbound
-(`is_income`). The I2P SAM inbound handler (a lambda in
-`node_server::handle_command_line`) receives bytes before `start_internal`
-and runs both checks itself; `start_internal` then checks again. The daemon
-implements both in `node_server`. The RPC server's limit
-is `http_server_impl_base::is_host_limit`; it has no filter of its own —
-`core_rpc_server::init` installs the `node_server`
-(`set_connection_filter(&m_p2p)`). Any HTTP 500 sets `m_want_close`
-(`handle_request_and_send_response`), so a URI-mapped handler that throws or
-returns false also closes the connection. JSON-RPC methods are different:
-`MAP_JON_RPC_WE_IF` catches the exception and answers a JSON-RPC error with
-status 200.
+- **The send queue limit does not count the message being sent.** So one
+  oversized response is still queued in full. RPC and P2P have different byte
+  limits.
+- **`initial_data` is for plaintext sockets.** `start` refuses it on an
+  inbound connection with SSL enabled, and it must fit the read buffer.
+
+**Filter and limit.** `is_remote_host_allowed` (bans) and `is_host_limit` are
+virtuals called from `connection<T>::start_internal` before any byte is
+handled. The limit applies only to inbound connections.
+
+- The I2P SAM inbound lambda in `node_server::handle_command_line` gets bytes
+  before `start_internal`, so it runs both checks itself first.
+- `node_server::init` installs both only for zones with a bind address. A zone
+  that exists only through `--tx-proxy` has no filter, so its bans rest on
+  peer selection.
+- The daemon RPC server borrows the P2P ban list
+  (`set_connection_filter(&m_p2p)`). wallet-rpc installs no filter.
+- `node_server::is_host_limit` refuses non-public inbound peers until the node
+  is synchronized. Under `--no-sync` that never happens.
 
 ---
 
 ## `src/serialization/` — the consensus archive
 
-The other serialization system, and the one whose output **is** the
-transaction and block identity.
+The other serialization system. Its output is the transaction and block
+identity. One macro body is both reader and writer, so an edit changes both.
+The macros are in `macros.md`.
 
-**The DSL.** A type writes `BEGIN_SERIALIZE_OBJECT() FIELD(x) VARINT_FIELD(y)
-END_SERIALIZE()` and the macros generate a *pair* of function templates
-parameterised on `Archive<W>` where `W` is `is_saving`. One body serves as
-both reader and writer, which is how round-trip fidelity is maintained by
-construction. Dispatch is through overloaded free `do_serialize` functions at
-**global** scope, selected by SFINAE.
+**Contracts.**
 
-**Archives.** `binary_archive<false>` (read, over an `epee::span`),
-`binary_archive<true>` (write, over a `std::ostream`), `json_archive<true>`,
-`debug_archive`.
-
-**Invariants that matter.**
-
-- `serialization::serialize` on a reading archive succeeds only if
-  `ar.eof()`. Callers that must tolerate trailing bytes say
-  `serialize_noeof` explicitly — `parse_and_validate_tx_prefix_from_blob` is
-  one. `parse_and_validate_tx_base_from_blob`
-  (`src/cryptonote_basic/cryptonote_format_utils.cpp`) sidesteps both: it
-  calls `tx.serialize_base(ba)` directly, then
-  `check_stream_state(ba, !require_eof)`, and `require_eof` defaults to
-  `false` (`cryptonote_format_utils.h`), so it **tolerates trailing bytes by
-  default**. Every caller takes the default except the pruned-blob branch of
-  `make_pool_supplement_from_block_entry`
-  (`src/cryptonote_protocol/block_entry_utils.h`), which passes
-  `require_eof=true`.
-- Varints must be **canonical**: `tools::read_varint` returns
-  `EVARINT_REPRESENT` (-2) for a `0x00` continuation byte at a non-zero shift,
-  `EVARINT_OVERFLOW` (-1) above the target width, and `EVARINT_EOF` (-3) when
-  the input ends after a byte with the continuation bit set; only empty input
-  returns 0 (`src/common/varint.h`).
-- Every read-side allocation bound is keyed on
-  `binary_archive<false>::remaining_bytes()`, and there are only a handful:
-  `container.h` (element count ≤ bytes left, then
-  `reserve(min(N, bytes/sizeof(T) * ratio))`), `string.h`, `crypto.h`,
-  `serialization.h` (`prepare_custom_vector_serialization`) and
-  `transaction_prefix::deserialize_vin` in `cryptonote_basic.h`.
-- `PREPARE_CUSTOM_VECTOR_SERIALIZATION(size, vec, min_wire)` resizes only if
-  `remaining_bytes() / size >= min_wire`, so the bound is only as good as the
-  caller's `min_wire` (`vin.size()` for `signatures` passes 0). Its call sites
-  (`grep -rn 'PREPARE_CUSTOM_VECTOR_SERIALIZATION(' src/cryptonote_basic
-  src/ringct`) each supply a count derived from already-parsed data, not from
-  the wire.
+- **Trailing bytes.** `serialization::serialize` succeeds on a read only at
+  `eof()`. `serialize_noeof` tolerates trailing bytes.
+- **`parse_and_validate_tx_base_from_blob` tolerates them by default.** It
+  calls `serialize_base` and then `check_stream_state` with `require_eof`
+  false. Only the pruned branch of `make_pool_supplement_from_block_entry`
+  passes true.
+- **Varints must be canonical.** `tools::read_varint` returns negative codes
+  for a non-canonical, overflowing or truncated value. It returns 0 only for
+  empty input. A caller that tests `== 0` or `!read` misses the rest.
+- **Allocation bounds use `remaining_bytes()`.** A new container reader needs
+  its own check before `reserve` or `resize`.
+- **`PREPARE_CUSTOM_VECTOR_SERIALIZATION` is only as good as its `min_wire`.**
+  A value of 0 gives no bound. The v1 `signatures` field passes 0, and is safe
+  because `vin` was already parsed.
+- **`nbp` in `rctSigPrunable::serialize_rctsig_prunable` is read from the
+  wire.** Every other count passed to that macro comes from parsed data. The
+  check `nbp > outputs` must stay before the resize.
+- **`std::vector<crypto::signature>` has no count on the wire.** Its reader
+  (`crypto.h`) fills the vector's current size, so the caller must size it.
 
 **Traps.**
 
-- **Two directories are called `serialization` and both are on the include
-  path.** `"serialization/serialization.h"` is `src/`;
-  `"serialization/keyvalue_serialization.h"` is epee.
-- `json_archive` is **write-only**: `json_archive<false>` is declared and never
+- **Two directories named `serialization` are on the include path.**
+  `serialization/serialization.h` is `src/`.
+  `serialization/keyvalue_serialization.h` is epee.
+- `json_archive` only writes. `json_archive<false>` is declared, never
   defined.
-- `src/serialization/json_object.{h,cpp}` shares *nothing* with
-  the archive DSL — it is a hand-written rapidjson mapping for the ZMQ/JSON
-  RPC types.
-- `VARIANT_TAG` values legitimately collide across different variants: both
-  `txin_to_script` and `txout_to_script` are `0x0`. Tags are scoped to their
-  own variant's type list. `txout_target_v` tag `0x1` is now
-  `txout_to_carrot_v1` (32-byte `key`, the size `txout_to_scripthash` had);
-  `check_output_types` rejects it. `variant.h` serializes `std::variant` as
-  well as `boost::variant`.
-- `std::list` and `std::forward_list` are **not** serializable, despite
-  `serialization.h` including `<list>` — `is_container` (`containers.h`)
-  lists only deque, map,
-  multimap, set, unordered_map, unordered_multimap, unordered_set, vector.
-- `ar.begin_array()` and `ar.begin_array(cnt)` are different functions: the
-  no-arg form emits no count.
+- `src/serialization/json_object.{h,cpp}` shares nothing with the archives. It
+  maps the ZMQ RPC types to rapidjson by hand.
+- **Equal `VARIANT_TAG` values are not a bug.** A tag is scoped to its own
+  variant, so `txin_to_script` and `txout_to_script` are both `0x0`.
+- `txout_target_v` tag `0x1` is `txout_to_carrot_v1` on master. It parses, and
+  `check_output_types` rejects it at every fork version.
+- **A container of integers wider than one byte is written as varints**
+  (`use_container_varint`). Changing an element type can change the format.
+- `std::list` is not serializable, although `serialization.h` includes it.
+- `begin_array()` emits no count. `begin_array(cnt)` does.
 
 ---
 
 ## `src/cryptonote_basic/` — the consensus types
 
-The bottom of the consensus stack, and three risk levels in one directory.
+**What is consensus here.** The `BEGIN_SERIALIZE` bodies, `VARIANT_TAG`
+values, tx and block hashing, `get_block_longhash`, `get_block_reward`,
+`check_hash`, `next_difficulty` and `HardFork`. `miner.cpp` is node-local.
+`account.cpp` and `generate_key_image_helper` are wallet code. Master has no
+FCMP++ or Carrot node code: see `subsystems-fcmp-carrot.md`, "On master".
 
-**Consensus surface:** the `BEGIN_SERIALIZE` bodies in `cryptonote_basic.h`
-(which *are* the wire format), the `VARIANT_TAG` byte assignments, tx and
-block hashing, `get_block_longhash`, `get_block_reward`, `check_hash` and
-`next_difficulty` in `difficulty.cpp`, the `HardFork` state machine.
+**Parsing a transaction.**
 
-**Wallet/scanner surface:** `account_keys` encryption,
-`generate_key_image_helper`, `is_out_to_acc_precomp`, view-tag matching,
-address encode/decode.
+- **`parse_and_validate_tx_from_blob` validates nothing beyond the format.**
+  Its `//TODO: validate tx` is literal.
+- It returns false on a throw, because the body is in `TRY_ENTRY`.
+- **`expand_transaction_1` rebuilds fields that are not on the wire**:
+  `outPk[n].dest` from the output key, and bulletproof `V[i]` from
+  `outPk[i].mask`. They are bound only through the fields they come from. A
+  field it does not rebuild is absent, not wrong.
+- **Structural ceilings live in the parser** and derive from
+  `CRYPTONOTE_MAX_TX_SIZE`: `MAX_VIN_COUNT`, `MAX_TOTAL_KEY_OFFSETS` and
+  `MAX_NON_COINBASE_VOUT_COUNT`. Coinbase and input-less transactions get the
+  larger `MAX_COINBASE_VOUT_COUNT`. Fork rules such as ring size are
+  elsewhere.
+- **`max_size_check` defaults to false.** A new call site on untrusted bytes
+  must pass true or bound the blob itself.
+- **Do not deserialize into a reused `transaction`.** The reader takes
+  `pruned` from the object. If it is true, signatures and prunable data are
+  skipped.
+- **`get_transaction_unprunable_summary` is a second parser of the same
+  bytes.** It is written by hand and serves `prune_transaction_blob` and both
+  RPC servers. A layout change must be made in both places.
 
-**Node-local, not consensus:** `miner.cpp` (about a quarter of the
-directory's `.cpp` lines — `wc -l src/cryptonote_basic/*.cpp`; mining is not
-verification), `print_money`,
-`connection_context.cpp` (the per-command P2P byte caps).
+**Parsing a block.** `parse_and_validate_block_from_blob` has no size
+parameter. The transaction count is checked after the vector is read. The
+caller must run `core::check_incoming_block_size` first, as
+`core::handle_incoming_block` and `handle_notify_new_fluffy_block` do.
 
-**Key functions.** `parse_and_validate_tx_from_blob` is the main untrusted
-entry, and the chain is `passes_max_size_check` → `serialization::serialize`
-→ `expand_transaction_1` → `invalidate_hashes` + `set_blob_size` →
-`get_transaction_hash` (the `tx_hash` overload in
-`src/cryptonote_basic/cryptonote_format_utils.cpp`). Two things follow.
-`expand_transaction_1` is where fields that are not on the wire are
-reconstructed, so a field it fails to rebuild is absent rather than wrong,
-and the `//TODO: validate tx` just before `get_transaction_hash` is literal —
-**this function does not validate anything beyond parsing**. The parse path
-does carry chain-wide ceilings derived from `CRYPTONOTE_MAX_TX_SIZE`:
-`transaction_prefix::deserialize_vin` caps the input count (`MAX_VIN_COUNT`)
-and total key offsets (`MAX_TOTAL_KEY_OFFSETS`), `txin_to_key` uses
-`CONTAINER_FIELD_CAPPED(key_offsets, …)`, and `vout` is capped by a local
-`MAX_VOUT_COUNT` that is `MAX_NON_COINBASE_VOUT_COUNT` (from
-`CRYPTONOTE_MAX_TX_SIZE`) or, for coinbase or input-less transactions,
-`MAX_COINBASE_VOUT_COUNT` (from the 100 MB Levin packet size). Fork-specific
-limits (ring size etc.) live in consensus checks, not here. Every
-`parse_and_validate_tx_*` and `parse_and_validate_block_from_blob` body is
-wrapped in `TRY_ENTRY`/`CATCH_ENTRY`, so a throw during parsing returns
-`false` rather than propagating.
-`calculate_transaction_hash` is v1 = hash of the whole blob, v2 =
-`cn_fast_hash` over three sub-hashes (prefix, base-rct slice, prunable hash).
-`get_block_hashing_blob` is the **PoW preimage** and is distinct from what
-`calculate_block_hash` hashes.
+**Hashing.**
 
-**Traps.**
+- A v1 tx hash covers the whole blob. A v2 hash covers three sub-hashes:
+  prefix, base RingCT data, prunable data. A pruned tx needs the prunable hash
+  from outside (`get_pruned_transaction_hash`).
+- **PoW and the block id hash different bytes.** PoW hashes
+  `get_block_hashing_blob`. The id hashes the same blob with a varint length
+  in front.
+- **Block 202612 has two separate exceptions with different constants.** One
+  is in `calculate_block_hash`, which also rejects any other block that hashes
+  to the reused id. The other is in `get_block_longhash`.
 
-- **`max_size_check` defaults to `false`** on every
-  `parse_and_validate_tx_*` function. Only a handful of call sites pass
-  `true`.
-- **`parse_and_validate_block_from_blob` has no size parameter at all.** The
-  only block-level structural bound is `CRYPTONOTE_MAX_TX_PER_BLOCK` inside the
-  serializer, checked *after* the vector is deserialized. Blob size is checked
-  by the caller: `core::handle_incoming_block` runs
-  `check_incoming_block_size` (cumulative weight limit plus
-  `BLOCK_SIZE_SANITY_LEEWAY`) before parsing.
-- **`get_transaction_unprunable_summary` is a second, hand-rolled byte
-  parser** built from local `READ_VARINT`/`READ_BYTE`/`SKIP` macros that are
-  `#undef`'d at the end of the function. It must accept exactly the same
-  layout as the DSL serializer; a change to one needs a change to both.
-- **`outPk[n].dest` and the bulletproof `V[i]` are not on the wire.**
-  `expand_transaction_1` synthesises them after parsing — `dest` from the
-  output public key, `V[i]` from `outPk[i].mask` times `INV_EIGHT` — so their
-  bytes are not hashed directly; they are bound only through the hashed
-  fields they are derived from.
-- **Two separate hardcoded exceptions for block 202612**, in two functions,
-  with different constants: one substitutes the block id in
-  `calculate_block_hash`, the other short-circuits `get_block_longhash`.
-- `blobdata_ref` is a `boost::string_ref` — a **non-owning view**. Several
-  functions take it by value and accept a temporary `std::string` implicitly.
-- `parse_hash256` is in the **global** namespace, declared at the bottom of
-  `cryptonote_basic_impl.h` outside `namespace cryptonote`.
-- **`HardFork` acceptance is an exact version match, not a floor:**
-  `block_version == heights[current_fork_index].version`.
-- `check_hash_128`'s fast-check branch is dead code — `#define
-  FORCE_FULL_128_BITS` sits immediately above the `#ifndef`.
-- `verification_context`'s fields are misspelled **`m_verifivation_failed`**
-  and `m_verifivation_impossible`, consistently across the whole tree.
-  `m_verification_failed` matches nothing.
-- **No FCMP++ or Carrot consensus code on master.** The RingCT type enum
-  (`rctTypes.h`) ends at `RCTTypeBulletproofPlus`; `src/fcmp_pp` is linked by
-  `ringct` and the unit tests, and the node directories mention FCMP++ only in
-  TODO comments (`grep -rni fcmp src/cryptonote_* src/blockchain_db src/rpc`).
-  A finding that assumes an FCMP++ transaction reaches node validation on
-  master is describing a different branch.
+**`HardFork`.**
+
+- **The major version must equal the current one.** It is not a floor. The
+  minor version is the vote and must be at least the current version.
+- **`get_current_version()` is the version the next block must carry.** `add`
+  already looks at `height + 1`.
+
+**Other traps.**
+
+- `blobdata_ref` is a non-owning view. Some functions take it by value and
+  accept a temporary `std::string`.
+- The fast branch of `check_hash_128` is dead code. `FORCE_FULL_128_BITS` is
+  defined just above its `#ifndef`.
 
 ---
 
 ## `src/cryptonote_core/` — the core facade and the pool
 
-`cryptonote::core` is what the protocol handler, the RPC servers and the miner
-all talk to. It owns a `BlockchainAndPool` and the outermost lock, and
-forwards nearly everything.
+`cryptonote::core` holds the outermost lock and forwards nearly everything.
+Lock order is in `errors-and-concurrency.md`. The path of a transaction is in
+`flows.md` §2.
 
-**`BlockchainAndPool`** (`blockchain_and_pool.h`) exists because `Blockchain`
-and `tx_memory_pool` take references to each other. Both constructors are
-private with `friend struct BlockchainAndPool`; neither can be constructed
-alone.
+**Block entry points.** `core::handle_incoming_block` takes no lock and opens
+no DB batch. The caller must bracket it with `prepare_handle_incoming_blocks`
+and `cleanup_handle_incoming_blocks`. `handle_single_incoming_block` does this
+itself, for fluffy blocks.
 
-**The lock order is documented**, in `Blockchain::prepare_handle_incoming_blocks`
-(`blockchain.cpp`, search `Order of locking`):
+**The pool.** Transactions live in LMDB tables. `m_spent_key_images`,
+`m_txs_by_fee_and_receive_time` and `m_txpool_weight` are RAM indexes, and
+`tx_memory_pool::init` rebuilds them. A new write path must update them too.
 
-```
-m_incoming_tx_lock (optional)  ->  m_tx_pool lock  ->  blockchain lock
-```
-
-with the note that "Something which takes the blockchain lock may never take
-the txpool lock if it has not provably taken the txpool lock earlier".
-
-**The pool is not an in-RAM map.** Transactions live in LMDB txpool tables;
-`m_spent_key_images`, `m_txs_by_fee_and_receive_time` and `m_txpool_weight`
-are RAM indexes over that table, rebuilt by `tx_memory_pool::init`.
-
-**Traps.**
-
-- **`handle_incoming_txs` (plural) does not exist.** The batching API was
-  folded into `core::handle_incoming_tx`. Anything referring to the plural is
-  describing an older tree.
-- **`core::handle_incoming_block` takes no lock and opens no DB batch** (both
-  overloads; the one without a `pool_supplement` just forwards to the other)
-  — it assumes the caller bracketed it. `handle_single_incoming_block` is the
-  self-contained one used for fluffy blocks.
-- **`prepare_handle_incoming_blocks` locks and `cleanup_handle_incoming_blocks`
-  unlocks, in different functions.** Every path between them must reach the
-  cleanup.
-- **`add_new_tx` returns `true` for a transaction already in the pool or on
-  chain.** `tvc.m_added_to_pool` is the field that means "newly accepted", and
-  it is also `false` when an existing entry merely has its relay method
-  upgraded.
-- **`tvc.m_relay` is only set when `meta.fee > 0`** (and the method is not
-  `forward`; `tx_memory_pool::add_tx`), so a zero-fee transaction
-  leaves it `relay_method::none` and is silently not relayed.
-- **`relay_category::legacy` includes `relay_method::none`.**
-- **Two unrelated `check_tx_inputs`:** `tx_memory_pool::check_tx_inputs` is a
-  memoising wrapper; `Blockchain::check_tx_inputs` does the work.
-- **`core::check_tx_semantic` is never called from `cryptonote_core.cpp`.** Its
-  only caller is in `tx_verification_utils.cpp`.
-- `tx_sanity_check` is **not** a consensus rule — it is opt-in per RPC request
-  and is also linked into `wallet2`.
-- `construct_tx` (`cryptonote_tx_utils.cpp`) hard-codes `rct=false`; it builds
-  only pre-RingCT v1 transactions. Real wallets call
+- **`tvc.m_added_to_pool` means "newly accepted".** It stays false when an
+  existing entry only gets a stronger relay method, although `add_new_tx`
+  returns true.
+- **`tvc.m_relay` stays `none` for a zero-fee or `forward` transaction.** For
+  zero fee that means it is never relayed. For `forward` it means later.
+- **`relay_category::legacy` includes `relay_method::none`.** So it matches a
+  `do_not_relay` transaction. `broadcasted` does not.
+- **`nic_verified_hf_version` is compared for equality.** It names the one
+  fork version at which `ver_non_input_consensus` passed. A writer may set it
+  only after that check, and 0 means never. A block popped in a reorg may set
+  it, because its transactions were already on chain.
+- **A `kept_by_block` transaction may enter with failing inputs.** It may also
+  fail the current fork check if it passed at another version. Reorgs need
+  both. Other relay methods get neither.
+- **Two branches of `add_tx` build `meta` differently.** The failed-input
+  branch starts from a fresh record. The other first loads the stored record
+  over it, so a field set before that load is lost for a known transaction.
+- `tx_memory_pool::check_tx_inputs` only caches. `Blockchain::check_tx_inputs`
+  does the work.
+- `m_input_cache` is keyed by txid and valid for one tip. It is cleared when
+  the tip moves and has no size cap.
+- **`tx_sanity_check` is not a consensus rule.** It runs in the HTTP
+  `send_raw_transaction` handler, on unless the request sets
+  `do_sanity_checks` to false, and in `wallet2`. P2P arrivals skip it.
+- `construct_tx` builds only v1 transactions. Wallets use
   `construct_tx_and_get_tx_key`.
-- `m_input_cache` is `mutable`, consulted from a `const` method, cleared only
-  when the tip moves, and **has no size cap**.
 
 ---
 
 ## `src/cryptonote_core/blockchain.cpp` — validation and reorganisation
 
-The only place that decides whether a block extends the main
-chain, becomes an alternative, or triggers a reorg.
-
-**Entry points.** `add_new_block` (takes txpool then blockchain lock),
-`handle_block_to_main_chain`, `handle_alternative_block`,
-`switch_to_alternative_blockchain`, `check_tx_inputs`,
-`get_output_distribution` / `get_outs` (the decoy-availability surface the RPC
-consumes).
+The steps for a block are in `flows.md` §1. Chain selection and reorgs are in
+`flows.md` §6, including the missing reorg limit, the tie rule and where alt
+blocks are stored.
 
 **Invariants.**
 
-- `hf_version` means different things on the two paths:
-  `handle_block_to_main_chain` uses `get_current_hard_fork_version()` (state at
-  the tip); `handle_alternative_block` uses `get_ideal_version(block_height)`.
-  Mixing them up changes verdicts.
-- `update_next_cumulative_weight_limit()` must run after every height change
-  and every fork transition — `m_current_block_cumul_weight_median` is what
-  `validate_miner_transaction` bounds the reward against.
-- The difficulty window cache is only valid for a single-block advance.
-- An alt block's cumulative difficulty is 128-bit but `alt_block_data_t` stores
-  it as two `uint64_t`s; the split and the reassembly must stay inverse.
-- `build_alt_chain` must leave `alt_chain` ordered front = oldest.
-- `pop_block_from_blockchain` must never pop genesis and must call
-  `m_hardfork->on_block_popped(1)`.
+- **`hf_version` differs by path.** The main-chain path uses
+  `get_current_hard_fork_version()`. The alternative path uses
+  `get_ideal_version(block_height)`. Swapping them changes verdicts.
+- **`update_next_cumulative_weight_limit()` must run after every height
+  change.** `validate_miner_transaction` reads the median it sets. Before
+  `HF_VERSION_EFFECTIVE_SHORT_TERM_MEDIAN_IN_PENALTY` it computes its own.
+- **Any path that lowers or replaces the tip must reset the difficulty
+  window** (`m_reset_timestamps_and_difficulties_height`). The height test
+  alone cannot see a replaced block at the same height.
+- **An alt block's cumulative difficulty is 128-bit.** `alt_block_data_t`
+  stores two halves, and each reader must join them the same way.
+- **`build_alt_chain` orders `alt_chain` oldest first.** It collects
+  `timestamps` newest first, so that the cap keeps the newest window.
+- **An alt block's transactions are kept only in the pool.** The reorg calls
+  `handle_block_to_main_chain` with an empty supplement. A pool change that
+  drops `relay_method::block` entries early makes the reorg fail.
+- **Pruned transactions of a popped block are not returned to the pool.**
+- `m_blocks_longhash_table`, `m_scan_table` and the cached block template hold
+  results for one chain state. `pop_block_from_blockchain` clears all three,
+  and any new path that rewinds the chain must do the same.
+
+**Reading the result.**
+
+- **Read `bvc`, not the return value.** `handle_alternative_block` returns
+  true for an orphan and sets `m_marked_as_orphaned`. `add_new_block` returns
+  false for a block we already have and sets `m_already_exists`.
+- `m_missing_txs` comes with `m_verifivation_failed`. It asks for a new
+  request and is not proof of a bad peer.
 
 **Traps.**
 
-- **There is no in-memory alternative chain map.** `m_alternative_chains` does
-  not exist; alt blocks are in the LMDB `alt_blocks` table.
-- **There is no maximum reorg depth.** Checkpoints
-  (`checkpoints::is_alternative_block_allowed`) are the only bound.
-- **The cumulative-difficulty comparison is strict `<`** — equal difficulty
-  does not reorg, first seen keeps the chain.
-- **`handle_alternative_block` returns `true` for an orphan** (setting
-  `bvc.m_marked_as_orphaned`). Read `bvc`, not the return value.
-- **`handle_alternative_block` does not run `check_tx_inputs`.** Only
-  `ver_non_input_consensus` over the pool supplement, whose transactions are
-  then inserted into the mempool with `relay_method::block`. Input validity
-  is checked when the alt chain is reapplied through the main-chain path.
-- **`fast_check`** (under `PER_BLOCK_CHECKPOINT`, on by default) is set when
-  the block's id matches the compiled-in `m_blocks_hash_check` entry for its
-  height; it then skips the PoW hash, `ver_non_input_consensus` and per-tx
-  `check_tx_inputs`. Any new consensus check placed in the non-fast branch
-  is skipped during sync below that height.
-- **`goto leave`** — several jump sites in `handle_block_to_main_chain`
-  (`grep -c 'goto leave' src/cryptonote_core/blockchain.cpp`), one label
-  sitting inside the first `if` (the `prev_id` check) immediately before
-  `return false`. Every jump is backwards to that label, so any cleanup
-  must be done before the `goto`; locals are destroyed, nothing else runs.
-- `check_for_double_spend` exists but its only call site is commented out; the
-  DB's duplicate-key-image error catches it instead.
-- `add_block_as_invalid` inserts into `m_invalid_blocks`, which is **unbounded**
-  and only cleared by the `flush_cache` RPC.
-- `get_long_term_block_weight_median` is `const` but mutates two `mutable`
-  cache members.
-- `DIFFICULTY_BLOCKS_COUNT` is an unparenthesised macro
-  (`DIFFICULTY_WINDOW + DIFFICULTY_LAG`).
+- **`handle_alternative_block` does not check inputs.** It runs
+  `ver_non_input_consensus` over the supplement and stores its transactions in
+  the pool. Inputs are checked when the alt chain is applied.
+- **A consensus check in the slow branch of `fast_check` does not run during
+  sync** for compiled-in heights. `flows.md` §1 lists what that branch skips.
+- **`m_blocks_hash_check` can be emptied** once the chain is well past it.
+  Index it only under `m_blockchain_lock` and after a size check.
+- **`goto leave` jumps backwards**, to a label inside the first `if` of
+  `handle_block_to_main_chain`. It destroys locals and returns false. It sets
+  no flag, so a new site must set `m_verifivation_failed` first.
+- **`m_invalid_blocks` has its own lock and no size cap.** Only the
+  `flush_cache` RPC clears it. A block enters it only after its PoW passed.
+- `DIFFICULTY_BLOCKS_COUNT` is a sum without parentheses. Multiplying it gives
+  the wrong value.
 
 ---
 
 ## `src/blockchain_db/` — BlockchainDB, LMDB, pruning
 
-`new_db()` unconditionally returns a `BlockchainLMDB`. There is no runtime
-backend choice, so LMDB's behaviour is effectively consensus-relevant: an
-output index returned wrong is a chain split.
+`new_db()` always returns a `BlockchainLMDB`. A wrong output index from it is
+a chain split, so its behaviour is part of consensus. Writer-thread checks,
+reads on the writer thread, the resize barrier and its deadlocks are in
+`errors-and-concurrency.md`, "LMDB".
 
-**Schema.** `#define VERSION` in `db_lmdb.cpp` takes a higher value under
-`ENABLE_FCMP_INTEGRATION` (CMake option, default `OFF`), which also adds
-`migrate_5_7` and the tree tables `locked_outputs`, `timelocked_outputs`,
-`leaves`, `layers`, `tree_edges` and `tree_meta`. The `migrate_0_1` …
-`migrate_4_5` ladder runs from `open()` via `migrate()`. `open()` opens the
-sub-databases (the `lmdb_db_open(txn, LMDB_` calls in `open()`; `migrate_0_1`
-repeats some; some in `open()` are conditional) under `mdb_env_set_maxdbs(m_env, 32)`. Most DUPFIXED tables use a dummy 8-byte all-zero key
-(`zerokval`), so the logical key is the first field of the *data*. Not all:
-the schema comment above `LMDB_BLOCKS` names `output_amounts`,
-`locked_outputs`, `layers` and `timelocked_outputs` as keyed DUPSORT tables,
-and `txs_prunable_hash` / `txs_prunable_tip` key on the tx id
-(`BlockchainLMDB::add_transaction_data`).
+**Schema.**
 
-**Transactions.** `m_writer` records the thread that opened a write batch, and
-`batch_commit` / `batch_stop` / `batch_abort` all re-check it. `do_resize`
-throws if a write txn is open (and returns silently, without resizing, when
-free disk space is under 1 GiB), and its barrier is
-`prevent_new_txns()` → `wait_no_active_txns()` → `mdb_env_set_mapsize` →
-`allow_new_txns()`, implemented as **lock-free spins** on a `std::atomic_flag`
-and an atomic counter.
+- **`VERSION` in `db_lmdb.cpp` is higher under `ENABLE_FCMP_INTEGRATION`**, a
+  CMake option that is off by default. The tree tables and `migrate_5_7` exist
+  only in that build. A report about them does not affect a release.
+- **Most tables use a dummy key.** The key is `zerokval`, and the logical key
+  is the first field of the data. The comment above `LMDB_BLOCKS` lists the
+  exceptions.
+- **`output_amounts` holds two record sizes.** Amount 0 stores an `outkey`
+  with a commitment. Other amounts store the shorter `pre_rct_outkey`, and
+  readers compute the commitment. Casting every record to `outkey` is safe
+  only for the fields before the commitment.
+- **A new table is needed in three places**: `open()`, its comparator
+  (`mdb_set_dupsort` or `mdb_set_compare`) and
+  `src/blockchain_utilities/blockchain_prune.cpp`. A table missing from the
+  last is dropped from the pruned copy without an error.
+  `MAX_SUPPORTED_DB_VERSION` there is the only guard.
+- **A new table also breaks read-only opens.** `open()` passes `MDB_CREATE`
+  even under `DBF_RDONLY`, which fails if the table is missing. Existing code
+  skips the table or catches `DB_OPEN_FAILURE`.
 
-**Pruning** (`src/common/pruning.{h,cpp}`): stripe arithmetic over a seed.
-`prune_worker` only ever deletes from `m_txs_prunable` and
-`m_txs_prunable_tip`; v1 transactions are never pruned and tip blocks
-(`CRYPTONOTE_PRUNING_TIP_BLOCKS` = 5500) are never pruned. Pruned block sync
-(`--sync-pruned-blocks`) starts at `HF_VERSION_DYNAMIC_FEE` (the RingCT fork),
-and `get_pruned_transaction_weight` (`cryptonote_format_utils.cpp`)
-reconstructs weight for every type from `RCTTypeFull` to
-`RCTTypeBulletproofPlus`, Borromean included.
+**Transactions.**
 
-**Traps.**
+- **`batch_start()` returns false when a batch is active.** It does not throw.
+  Block preparation waits on it with the locks released.
+- **`do_resize` can return without resizing.** With under 1 GiB free it logs
+  an error and returns, and the caller is not told.
+- **`LockedTXN` aborts in its destructor.** An early return before `commit()`
+  discards the writes. `commit()` and `abort()` turn exceptions into a
+  warning.
+- **A nested `LockedTXN` does nothing.** It owns a batch only if its own
+  `batch_start()` returned true. Inside block handling, its abort does not
+  roll back.
+- **A value from `mdb_cursor_get` is invalid after any write in the same
+  transaction.** Copy it first.
+- `TXN_POSTFIX_RDONLY()` is empty, so a missing call changes nothing.
 
-- **`src/lmdb/` is not this.** It is a separate `expect<T>`-based C++ LMDB
-  wrapper (`lmdb_lib`) linked only by `tests/unit_tests`, not by the block
-  store.
-- **The cursor names do not exist as identifiers.** `m_cur_blocks` is a macro
-  for `m_cursors->m_txc_blocks`; `CURSOR(x)` / `RCURSOR(x)` paste the name.
-- `TXN_POSTFIX_RDONLY()` is an **empty macro** — a missing call changes
-  nothing.
-- **A new table breaks read-only opens.** `open()` passes `MDB_CREATE` even
-  under `DBF_RDONLY`, and opening a missing table in a read-only txn fails.
-  Existing tables handle it with a `!(mdb_flags & MDB_RDONLY)` gate
-  (`hf_starting_heights`) or a `DB_OPEN_FAILURE` catch that asks for a
-  conversion (`locked_outputs`).
-- **Values from `mdb_cursor_get` are invalid after any write in the same
-  txn** (`lmdb.h`: "valid only until a subsequent update operation"). Copy
-  them out before a put or delete.
-- **`block_rtxn_start()` silently returns the *write* transaction** when
-  called on the writer thread with a write txn (e.g. a batch) open, so reads on that thread see
-  uncommitted data.
-- `batch_start()` **returns false** rather than throwing when a batch is
-  already active; callers spin on that with the locks released.
-- **`LockedTXN`'s destructor calls `abort()`**, not commit
-  (`src/blockchain_db/locked_txn.h`). An early `return`
-  between the writes and `lock.commit()` silently discards them, and both
-  `commit()` and `abort()` swallow exceptions into `MWARNING`.
-  But note it only owns a batch it started: the constructor stores
-  `m_batch = m_db.batch_start()`, which **returns false when a batch is
-  already active**, and both `commit()` and `abort()` are gated on `m_batch`.
-  Nested inside an existing batch, a `LockedTXN` is a no-op — so "the DB batch
-  is rolled back" only holds when that `LockedTXN` opened it.
-- **`txpool_tx_meta_t` is written raw** and pinned by two asserts after
-  the struct in `src/blockchain_db/blockchain_db.h`:
-  `static_assert(sizeof(txpool_tx_meta_t) == 192)` and
-  `static_assert(offsetof(txpool_tx_meta_t, valid_input_verification_id) == 160)`.
-  Those two are the invariant, **not the field count**. The struct carries
-  reserve in two places, and they behave differently. One is a
-  bitfield byte — `double_spend_seen:1, pruned:1, is_local:1,
-  dandelionpp_stem:1, is_forwarding:1, prunable_hash_valid:1, bf_padding:2` —
-  with only **two spare bits left**, so a third flag has to come out of
-  `padding` instead. The other is `uint8_t padding[12]; // til 160 bytes`,
-  between `crypto::hash prunable_hash` and
-  `crypto::hash valid_input_verification_id`. A field carved out of
-  either reserve needs **no** migration: records written by older daemons read
-  back as all-zero there, which every consumer must treat as "absent". Adding
-  a field is a DB migration only when it changes the size or moves an existing
-  offset — and moving `valid_input_verification_id` trips the `offsetof`
-  assert at compile time, which is the point of it. The writers that zero the
-  reserve are the two branches of `tx_memory_pool::add_tx`
-  (`src/cryptonote_core/tx_pool.cpp`)
-  (`meta.bf_padding = 0; memset(meta.padding, 0, sizeof(meta.padding));`); a
-  new write path that forgets that pair persists stack garbage into the DB.
-  That pair does not touch `prunable_hash_valid` / `prunable_hash`; both
-  branches set them via `cache_prunable_hash` (the second only when the
-  `meta` read back from the DB lacks them), so a new write path must set
-  them too.
-- The table schema is **duplicated** in
-  `src/blockchain_utilities/blockchain_prune.cpp`; `open()`'s comment says to
-  change both.
-- `BlockchainDB::fixup()` will pop blocks back to height 202612 on a mainnet
-  chain missing a specific key image.
-- `external/db_drivers/liblmdb` is vendored third-party code with its own
-  licence and style; do not hold `mdb.c` to Monero conventions.
-- Two different `tools::get_pruning_stripe` overloads mean different things.
+**`txpool_tx_meta_t` is written raw.**
+
+- The `static_assert`s after the struct fix its size and some offsets, and
+  forbid implicit padding. They are the contract, not the field count.
+- **A field taken from `padding` or `bf_padding` needs no migration** if no
+  other offset moves. Old records read as zero there, so zero must mean
+  "absent".
+- **Both branches of `tx_memory_pool::add_tx` clear the padding** before the
+  write. A new write path that does not do so stores stack bytes. It must also
+  set the prunable hash (`cache_prunable_hash`).
+
+**Pruning** (`src/common/pruning.{h,cpp}`).
+
+- v1 transactions and the newest `CRYPTONOTE_PRUNING_TIP_BLOCKS` blocks are
+  never pruned by `prune_worker`.
+- **`prune_worker` also writes.** It fills `txs_prunable_tip` and stores
+  `pruning_seed` and `pruning_progress`. Progress must be saved in the same
+  transaction as the deletes, or a resumed run skips blocks.
+- **Two overloads of `tools::get_pruning_stripe` differ.** One decodes a seed.
+  The other computes the stripe of a block height for a given chain height.
+- `get_pruned_transaction_weight` supports every type from `RCTTypeFull` to
+  `RCTTypeBulletproofPlus`. A new type must be added there and in the wallet's
+  weight estimate.
+
+**Other traps.**
+
+- `src/lmdb/` is a separate `expect<T>` wrapper that only the unit tests link.
+- `m_cur_blocks` and its siblings are macros. See `macros.md`.
 
 ---
 
@@ -511,258 +397,252 @@ reconstructs weight for every type from `RCTTypeFull` to
 Everything between "a Levin notify arrived" and "core is asked to add a block
 or a transaction", plus the reverse.
 
-**Commands** (`cryptonote_protocol_defs.h`), base `BC_COMMANDS_POOL_BASE` =
-2000: `NEW_BLOCK` 2001, `NEW_TRANSACTIONS` 2002, `REQUEST_GET_OBJECTS` 2003,
-`RESPONSE_GET_OBJECTS` 2004, `REQUEST_CHAIN` 2006, `RESPONSE_CHAIN_ENTRY`
-2007, `NEW_FLUFFY_BLOCK` 2008, `REQUEST_FLUFFY_MISSING_TX` 2009,
-`GET_TXPOOL_COMPLEMENT` 2010. **2005 is unallocated** — counting structs gives
-the wrong id.
+**A new `NOTIFY_` command must be registered in several places.**
 
-**The handler** is `cryptonote_protocol_handler.inl`, the real
-implementation. `cryptonote_protocol_handler-base.cpp` contains just a
-vestigial network-throttle base class (the directory's other `.cpp` files are
-`block_queue.cpp` and `levin_notify.cpp`). `block_entry_utils.h` holds
-`make_pool_supplement_from_block_entry`, which turns the transaction blobs
-in a `block_complete_entry` into a `pool_supplement` (count checked against
-the block's tx hashes, pruned blobs only when allowed, `max_size_check`
-on); the fluffy handler calls it with `allow_pruned=false`, and
-`make_full_pool_supplement_from_block_entry` (sync path in
-`try_add_next_blocks`, and `blockchain_import`) parses the block, rejects
-duplicate tx hashes and passes `allow_pruned = blk_entry.pruned`.
-`handle_request_get_objects` rejects more than
-`CURRENCY_PROTOCOL_MAX_OBJECT_REQUEST_COUNT` (now in `cryptonote_config.h`)
-blocks.
+- The struct's `ID`. Id 2005 is unallocated, so counting structs gives the
+  wrong id.
+- `get_command_max_bytes` in `src/cryptonote_basic/connection_context.h`. The
+  default is `SIZE_MAX`, so a missing entry leaves only the 100 MB Levin cap.
+- The `BEGIN_INVOKE_MAP2` table. A missing entry logs "Unknown command" and
+  returns `LEVIN_OK` for a notify, which is a silent no-op.
+- `is_filtered_command` in `src/p2p/net_node.cpp`, if it must work over Tor or
+  I2P. Everything not listed there is dropped off the public zone, both ways.
 
-**Invariants.** Every `NOTIFY_` id needs an entry in **three** places: the
-struct's `ID`, `cryptonote_connection_context::get_max_bytes`, and the
-`BEGIN_INVOKE_MAP2` table. A missing map entry logs "Unknown command" and
-returns `LEVIN_OK` for notifies — a silent no-op. `m_sync_lock` is **always**
-taken with `try_to_lock`, at every site (`grep -n m_sync_lock
-cryptonote_protocol_handler.inl`). Nothing under
-`m_check_span_queue_mutex` may call a core path that takes the txpool lock;
-the comment says so.
+The caps are also used by senders. `max_n_tx_hashes_per_packet` splits hash
+announcements so that a receiver does not drop us for an oversized message.
+Lowering a cap makes new nodes drop old ones that still send the old size.
 
-**Traps.**
+**Handler contracts** (`cryptonote_protocol_handler.inl`).
 
-- **The nine handlers have no callers grep will find** — they are reached
-  through `HANDLE_NOTIFY_T2` (the one exception is
-  `handle_notify_new_fluffy_block`, called from `handle_notify_new_block`).
-- **`NOTIFY_NEW_BLOCK` has no independent implementation**: it converts to a
-  fluffy request and tail-calls the fluffy handler. The two commands carry
-  different size caps.
-- `MLOG_P2P_MESSAGE` already prepends `context`; one call site passes it
-  again and prints it twice. `MLOGIF_P2P_MESSAGE`'s first argument is *code*,
-  skipped when the log level is off.
-- `context.get_expected_hash(h)` returns `boost::optional` compared directly
-  against a `crypto::hash`; `boost::none` compares unequal, so an out-of-range
-  height silently fails closed.
+- **Each handler checks `m_state` itself.** Nothing in the dispatch refuses a
+  command before the handshake. The handlers that serve chain and blocks drop
+  a peer in `state_before_handshake`. The pool and new-block handlers return
+  early instead.
+- **A sync response must match `m_expect_response`.** Anything else is "out of
+  the blue" and drops the peer. The idle kicker grants one extension
+  (`m_last_request_timeout`) and keeps the request pending, because sync
+  replies carry no request id.
+- **State changes away from `state_normal` go through `set_sync_state`.** It
+  cancels the peer's transaction requests. Assigning `m_state` directly leaves
+  them in flight, and the peer is then dropped for not answering.
+- **Work on another connection goes through `request_callback`.** The helpers
+  set a notification flag and let `on_callback` act on that connection's
+  strand. `drop_connection(uuid)` and `drop_connections` run outside it, and a
+  comment there says so.
+- The rules for `m_sync_lock` and `m_check_span_queue_mutex` are in
+  `errors-and-concurrency.md`.
+
+**Transaction requests** (`request_manager`, `txrequestqueue.h`). A peer that
+advertises `P2P_SUPPORT_FLAG_TX_RELAY_V2` is sent hashes and asks for bodies.
+`privacy-and-network.md`, "Tx relay v2", has the rules that keep a private
+transaction hidden there.
+
+- **Only one peer has a given hash in flight.** The others stay queued. Every
+  exit that makes a request obsolete must call
+  `fly_available_requests_in_queue`, or a waiting peer is asked only when the
+  5-second timer runs.
+- **`start_processing_txs` needs `finish_processing_txs` on every exit.** It
+  exempts the requests from the timeout. `handle_notify_new_transactions` uses
+  a scope guard for this.
+- **A nonce of 0 means unsolicited.** Unknown nonces are accepted as ordinary
+  pushed transactions, not treated as an offence.
+- **A timeout is scored per round, not per hash.** The peer is dropped after
+  too many missed rounds, without a host fail. That is deliberate: a comment
+  in `check_tx_request_queue` says honest slow peers were being banned.
+- Both queues are bounded: per peer by count, and in time by
+  `P2P_QUEUED_REQUEST_TIMEOUT`.
+
+**Block spans** (`block_queue`).
+
+- **Spans can overlap.** The queue is a `std::multiset` ordered by start
+  height alone. Several peers can hold spans for one height, on one chain or
+  on competing forks. Key a removal by height, connection and hashes. The
+  one-argument `remove_span` refuses an ambiguous height.
+- **A hash can occur several times** in `requested_hashes` and `have_blocks`.
+  Erase one occurrence per span, not all.
+- **A higher span may be processed before the lowest one.** `get_next_span`
+  returns it only if `have_parent` accepts its parent. `have_parent` reads the
+  chain, so it runs after the queue lock is released.
+- **`claim_span` is compare-and-swap.** It fails if the newest request for
+  that block changed since the caller looked. Do not split the look-up from
+  the claim.
+- `have_height` returns `UINT64_MAX` for an unknown hash.
 - **`m_expected_heights` is a vector of hashes, not heights.**
-- `handle_notify_new_transactions` passes `relay_method::forward` as the
-  incoming relay method for non-public zones (`stem` for public; `fluff` if
-  the sender set `dandelionpp_fluff`), but
-  `tx_memory_pool::add_tx` never copies `forward` into `tvc.m_relay`, so the
-  later switch on `tvc.m_relay` treats `forward` as "not supposed to happen
-  here" and relays nothing for it.
-- In the noise (I2P/Tor) mode, `relay_method::stem` is silently downgraded to
-  `local` with an `MWARNING`.
-- **Dandelion++ state is strand-confined, not mutex-protected.** Every mutator
-  asserts `running_in_this_thread()`.
-- `block_queue` stores spans in a `std::set` ordered by start height;
-  `has_next_span` looks only at `begin()`. `get_next_span` does search: it
-  iterates the set and returns the first span with blocks when `filled` is
-  true, its default (loop with `if (!filled || !i->blocks.empty())` in
-  `block_queue::get_next_span`, `src/cryptonote_protocol/block_queue.cpp`).
-  `span::operator<` (`block_queue.h`) compares `start_block_height` alone, so
-  `insert` refuses a second span with the same start height.
-- One `node_server` shares **one** protocol handler across all zones, but each
-  zone has its own `levin::notify`.
+  `get_expected_hash(h)` returns an optional. `boost::none` never equals a
+  hash, so an out-of-range height fails closed.
+- **Pruned bodies are accepted only where asked for.**
+  `should_ask_for_pruned_data` decides when we ask, and the response handler
+  evaluates it again. Without the compiled-in hashes and weights for the span
+  the answer must be no. `check_block_weights` then compares the peer's
+  weights with the prevalidated ones.
+
+**Other traps.** Relay rules are in `privacy-and-network.md` §3.
+
+- **`tvc.m_relay` is never `forward`.** `tx_memory_pool::add_tx` leaves it at
+  `none`, so the `forward` case in `handle_notify_new_transactions` does not
+  run.
+- One `node_server` shares one protocol handler across all zones. Each zone
+  has its own `levin::notify`.
+- `NOTIFY_NEW_BLOCK` is converted to a fluffy block and handed to that
+  handler. Do not look for a second implementation.
+- **`make_pool_supplement_from_block_entry` is the only parser of block
+  transactions** (`block_entry_utils.h`). It checks count, membership and
+  pruning permission. A caller that passes `allow_pruned = true` must have
+  checked `pruned` first.
 
 ---
 
 ## `src/p2p/` and `src/net/` — the node and the address layer
 
-`node_server` implements four interfaces at once: `levin_commands_handler`,
-`i_p2p_endpoint`, `i_connection_filter` and `i_connection_limit`. It is a
-template on the payload handler; `net_node.inl` is emitted from
-`src/rpc/instantiations.cpp`.
+Peer selection, list handling, bans and what each network leaks are in
+`privacy-and-network.md` §3 and §4. `node_server`'s `invoke` and `notify` are
+generated by macros. See `macros.md`.
 
-**Zones.** Public / Tor / I2P, each with its own `boosted_tcp_server`,
-peerlist, peer id and connect function. Only the public zone's peer id is
-random (`node_server::init_config`); Tor and I2P keep the constant 1 from the
-`m_peer_id(1)` initialiser in `net_node.h`. **All non-public zones borrow the
-public zone's `io_context`.** On non-public zones only `COMMAND_HANDSHAKE`,
-`COMMAND_TIMED_SYNC` and `NOTIFY_NEW_TRANSACTIONS` are allowed
-(`is_filtered_command`).
+**Handshake order.** Both sides check the network id first. After that they
+differ, and the order is a contract.
 
-**I2P over SAM.** `--i2p-sam` (`src/net/i2p_sam.{h,cpp}`, `docs/I2P_SAM.md`)
-replaces `--tx-proxy`/`--anonymous-inbound` for the I2P zone: outbound uses
-`sam_connect`; inbound sockets are opened by monerod to the router's SAM
-bridge (`STREAM ACCEPT`) and handed to `boosted_tcp_server::add_connection`
-with `is_income = true`, the bytes read past the SAM reply passed as
-`initial_data`, and the remote I2P destination taken from that reply. The
-inbound key is persisted as `i2p_private_key` in the data directory.
+- **Responder** (`handle_handshake`): the connection must be inbound and not
+  yet handshaken. Then self-connection, `process_payload_sync_data`,
+  `on_handshake_complete`, and a back-ping if the peer gave a port.
+- **Initiator** (the callback in `do_handshake_with_peer`): the peer list is
+  merged before the payload data is checked. A peer that fails the payload
+  check has already added gray entries.
+- **`on_handshake_complete` must run inside the initiator's callback.** The
+  connection cannot close until that handler returns, so close cleanup cannot
+  overtake it.
 
-**Peer lists.** White (verified), gray (heard about), anchor (eclipse
-resistance). An address enters the white list only after a successful outbound
-handshake or a successful **back-ping** proving the advertised port accepts
-connections and returns the same peer id. `last_seen` from a remote peer is
-never trusted — `sanitize_peerlist` zeroes it.
+**Zones.**
 
-**Lock order inside the node:** `m_host_fails_score_lock` →
-`m_blocked_hosts_lock` → `m_peerlist_lock`. No comment states it; it is the
-order the code takes them (`add_host_fail` → `block_host`;
-`handle_remote_peerlist` → `merge_peerlist`).
+- **Every other zone borrows the public zone's `io_context`.** Blocking work
+  on one zone delays all of them.
+- **`m_network_zones.at(zone)` throws and `m_network_zones[zone]` inserts.**
+  An insert after start-up is an unsynchronised write, and the new zone has a
+  null `m_connect`. Held references stay valid because it is a `std::map`.
 
-**Traps.**
+**Peer lists.**
 
-- `node_server::handle_invoke_map`, `invoke` and `notify` **do not exist in
-  any source file** — `BEGIN_INVOKE_MAP2` / `CHAIN_LEVIN_INVOKE_MAP2` generate
-  them.
-- `block_host` is declared with **different default arguments** in the
-  interface (`seconds = 0`) and the implementation (`P2P_IP_BLOCKTIME`).
-- **Most of `peerlist_manager` lives in the header**, not the `.cpp`.
-- `get_peerlist` exists three times with three different meanings, one of
-  which *appends*.
-- `m_network_zones.at(zone)` throws; `m_network_zones[zone]` **inserts**. It
-  is a `std::map`, so held references survive (see the comment above it in
-  `net_node.h`), but an insert after configuration is an unsynchronised write
-  and creates a zone with no `m_connect` (`network_zone()` sets it to
-  `nullptr`).
-- **Ping connections are real connections** that must not be counted;
-  `is_ping` marks them.
-- `get_random_index_with_fixed_probability` is deliberately **not uniform** —
-  a cubic bias toward the most recently seen white peer.
-- `block_subnet` and `unblock_subnet` are asymmetric: unblock erases blocked
-  hosts inside the range and splits each stored subnet around it
-  (`subtract_ipv4_subnet`), keeping the remainder blocked.
-- `--igd` / `--no-igd` are accepted and do nothing (a non-default `--igd`
-  only logs a warning); UPnP was removed.
-- `i2p_address::store` writes port **1**, not 0, for compatibility.
-- In `src/net/parse.cpp`, `get_network_address` returns
-  `net::error::unsupported_address` for anything hostname-shaped, and callers
-  treat that specific error as "try DNS". `get_tcp_endpoint` returns the same
-  error for a valid `.onion` or `.i2p` address, so such a caller must refuse
-  those names itself, as `socks::endpoint::get` does.
+- **An address becomes white after contact, with exceptions.** Contact is a
+  completed outbound handshake or a back-ping that returns the same peer id.
+  `--add-peer` entries and peers loaded from `p2pstate.bin` skip it.
+- `sanitize_peerlist` clears the `last_seen` a remote peer sends. Do not trust
+  that field on a new path.
+- Anchors are removed when a connection closes, but not during shutdown. That
+  is how they survive a restart.
+
+**Bans.**
+
+- **`block_host` has two default durations.** The interface default is
+  `seconds = 0` and the `node_server` default is `P2P_IP_BLOCKTIME`. The
+  static type of the caller decides.
+- **`unblock_subnet` splits what it does not cover.** It removes blocked hosts
+  inside the range. It cuts the range out of each stored subnet and keeps the
+  rest blocked (`subtract_subnet`, IPv4 and IPv6).
+- `get_ipv6_subnet_address` refuses IPv4-mapped addresses. Those belong to the
+  IPv4 path.
+- Limits group public IPv6 addresses by /64. Bans match the exact host.
+
+**Back-pings** (`pending_pingbacks`).
+
+- **The callbacks can outlive the node.** They hold a shared config and must
+  not touch `node_server` after `stop()`.
+- The slots are capped per host, per subnet group and in total. The callback
+  owns its slot, so every exit must release it.
+- A ping is a real connection, marked `is_ping`, and must not be counted.
+
+**I2P over SAM** (`i2p_sam.cpp`, `docs/I2P_SAM.md`).
+
+- **Two sessions are deliberate.** Inbound uses the persisted key. Outbound
+  uses `DESTINATION=TRANSIENT`, so an outbound connection does not reveal our
+  hidden service. Merging them is a privacy bug.
+- Inbound sockets are opened by monerod to the router and then passed to
+  `add_connection` as income. The remote address is what the router reported.
+- SAM is a line protocol. Values placed in a command must be stripped of
+  whitespace first, as `set_session_id` does.
+
+**Addresses** (`src/net/parse.cpp`).
+
+- **`unsupported_address` means two things.** `get_network_address` returns it
+  for a hostname. `get_tcp_endpoint` returns it for a valid `.onion` or `.i2p`
+  name too. A caller that falls back to DNS must refuse hidden-service names
+  itself, as `socks::endpoint::get` does.
+- `is_blockable()` is true for a known Tor or I2P address.
+- `i2p_address::store` writes port 1 for compatibility.
+- `--igd` and `--no-igd` do nothing. UPnP support was removed.
 
 ---
 
 ## `src/rpc/` — the daemon's RPC surfaces
 
-Two independent surfaces with unrelated restriction sets.
+HTTP and ZMQ are separate servers with separate restriction rules. The HTTP
+request path is in `flows.md` §4. Who can reach each port is in
+`trust-boundaries.md` §2. What pool queries may reveal is in
+`privacy-and-network.md` §3.
 
-**HTTP** (`core_rpc_server.{h,cpp}`): a compile-time `else if` chain generated
-by `BEGIN_URI_MAP2`, matching **exact byte equality against the raw request
-target**. Three codecs chosen by macro: `MAP_URI_AUTO_JON2` (epee JSON),
-`MAP_URI_AUTO_BIN2` (binary portable_storage), `BEGIN_JSON_RPC_MAP`
-(JSON-RPC 2.0 over `/json_rpc`). Each RPC server runs **exactly two** io
-threads (`m_server.run(2, false)`, `src/daemon/rpc.h`).
+**Restricted mode on HTTP has two forms.** A new or changed method needs a
+decision on both.
 
-**ZMQ** (`daemon_handler.cpp`, `zmq_server.cpp`, `daemon_messages.cpp`): one
-thread on a `ZMQ_REP` socket, rapidjson-based, 10 MiB frame cap
-(`net::zmq::max_message_size`, applied as `ZMQ_MAXMSGSIZE`), no auth, no
-TLS, no per-IP limit. Its `handlers[]` table and its restricted blocklist
-(`zmq_restricted_methods.h`, `check_blocked_methods_sorted`) must both stay
-lexicographically sorted — the `DaemonHandler` constructor throws
-`std::logic_error` otherwise. The same `ZmqServer` optionally runs a
-`ZMQ_XPUB` socket (`init_pub`, `zmq_pub.cpp`) that publishes chain,
-miner-data and txpool events.
+- **At dispatch**, the `_IF(..., !m_restricted)` map entries hide the method.
+  A hidden method looks like an unknown one: 404 for a URI, `-32601` under
+  `/json_rpc`, never 403.
+- **In the handler**, `m_restricted && ctx` caps input counts (`RESTRICTED_*`
+  in `core_rpc_server.cpp`) and redacts fields. A public method that takes a
+  list needs a cap.
+- **`ctx` is null for in-process callers**, which skip the restriction by
+  design. A handler that calls another handler must pass `ctx` on.
+- **Some methods have an old alias** (`/getinfo`, `submitblock`). A
+  restriction must cover both map entries.
+- The restricted port is a second `core_rpc_server` object in the same
+  process.
 
-**Restricted mode has two forms**, and a new endpoint needs both considered:
-the dispatch-level `MAP_..._IF(..., !m_restricted)` (whole method hidden: a
-URI endpoint answers **404**, a JSON-RPC method answers JSON-RPC `-32601`
-"Method not found" from `END_JSON_RPC_MAP`; never a 403), and the in-handler
-`const bool restricted = m_restricted && ctx;` (caps and redaction; `ctx` is
-NULL for in-process callers). The restricted and unrestricted HTTP servers are
-two *different* `core_rpc_server` objects on two different ports.
+**ZMQ** (`daemon_handler.cpp`, `zmq_server.cpp`).
 
-**ZMQ restriction is a different flag entirely.** The HTTP servers read
-`cryptonote::core_rpc_server::arg_restricted_rpc` (`--restricted-rpc`); the
-ZMQ server reads `daemon_args::arg_restricted_zmq_rpc`
-(`--restricted-zmq-rpc`, `t_internals` constructor in `src/daemon/daemon.cpp`). One flag does not feed
-both. `--public-node` enables neither — it only advertises the port, and
-throws "restricted RPC mode is required" unless restriction is already on
-(`parse_public_rpc_port`, `src/daemon/main.cpp`).
+- **It has its own flag, list and caps**: `--restricted-zmq-rpc`,
+  `blocked_in_restricted_mode` and `restricted_max_*`. `--restricted-rpc` does
+  not affect it. A new method is public there until someone lists it.
+- **`handlers[]` and the blocked list must stay sorted.** Lookup is a binary
+  search. The `DaemonHandler` constructor throws if either is out of order.
+- XPUB sockets are not thread-safe. Other threads publish through the relay
+  socket, not `pub_socket`.
 
-**Traps.** `/get_transaction_pool_hashes.bin` is mapped with
-`MAP_URI_AUTO_JON2` — a JSON endpoint despite the suffix. The `.bin` request
-bodies are parsed with **no** portable_storage count limits
-(`MAP_URI_AUTO_BIN2` calls `load_t_from_binary` without `limits`). Response
-serialization has no size limit; the only backstop is the queued-byte soft
-limit (`--rpc-response-soft-limit`, default `DEFAULT_RPC_SOFT_LIMIT_SIZE`
-= 25 MiB) checked in `connection<T>::send` after the response is already
-built in memory.
-`rpc_handler.cpp`'s `get_output_distribution` keeps a process-wide
-function-local static cache behind a mutex, shared by the HTTP and ZMQ paths.
+**Traps.**
+
+- **`/get_transaction_pool_hashes.bin` is JSON**, despite the suffix.
+- **`.bin` requests are parsed without count limits.** See "Three limit
+  regimes on one parser" in `flows.md` before you report or refute one.
+- **`CHECK_CORE_READY` returns true with status `BUSY`.** Each handler calls
+  it or not. One without it answers while the node syncs.
+- **`RpcHandler::get_output_distribution` has one process-wide cache**, behind
+  a mutex. HTTP and ZMQ share it. It holds only amount 0 and is checked
+  against block hashes, so a reorg invalidates it.
+- Any interface change must raise `CORE_RPC_VERSION_MINOR`, and an
+  incompatible one MAJOR. The comment above them says so.
 
 ---
 
 ## `src/daemon/`, `src/daemonizer/`, `src/blockchain_utilities/`
 
-The executable and the offline tools. The startup and shutdown ordering is in
-`flows.md` §5 — it is a contract expressed as member declaration order, and
-the destructors are where durable state is written.
+Start-up and shutdown order is in `flows.md` §5. It is a contract written as
+member declaration order.
 
-Worth knowing: **`t_core::run()` returns true and does nothing** — all of
-core's work happens in the constructor. `tx_memory_pool::deinit()` and
-`core::load_state_data()` are stubs too. The `monerod <command>` positional
-form is a completely separate program flow that never constructs a node.
-
-`src/blockchain_utilities/` holds `blockchain_import`, `_export`, `_prune`,
-`_stats`, `_usage`, `_ancestry`, `_depth`, `_prune_known_spent_data`.
-`src/debug_utilities/` holds `cn_deserialize`, `object_sizes` and
-`dns_checks`; the first two are useful as reading aids.
+- `monerod <command>` is a separate program flow. It sends the command to a
+  running daemon over RPC and never builds a node.
+- **`blockchain_import` is a second caller of block validation.** With
+  `--dangerous-unverified-import` it calls the DB's `add_block` directly and
+  skips validation. That is the documented purpose of the option.
+- `blockchain_prune` copies tables by name. See the schema notes above.
 
 ---
 
 ## `src/common/` and the logging system
 
-`src/common` builds the `common` library nearly everything links: filesystem
-and process helpers (`util.cpp`), the global thread pool, an HTTP
-downloader, a libunbound DNSSEC wrapper, the MoneroPulse update check, base58,
-varints, `expect<T>`, a password prompt, and `boost::program_options` wrappers.
+The thread pool and `expect<T>` are in `errors-and-concurrency.md`. Log macros
+and categories are in `macros.md`, "Locking, logging and timing".
 
-**`tools::threadpool`** has two process-wide singletons —
-`getInstanceForCompute()` (sized from `tools::get_max_concurrency()`, which
-`--max-concurrency` can lower) and `getInstanceForIO()` (8 threads). Two things to internalise: `submit` **runs a non-leaf task inline on
-the caller** when depth > 0 or every thread is busy with work still queued
-(`threadpool::submit`, `src/common/threadpool.cpp`); a leaf task is always
-queued, at the front (`queue.push_front`). And `waiter::wait()` **drains
-the queue on the calling thread** before blocking. "This runs on a worker
-thread" is never guaranteed. `create` spawns `max - 1` threads because the
-submitter is expected to contribute.
-
-**`expect<T>`** (`src/common/expect.h`) is the modern alternative to
-exceptions, used in `src/net`, `src/lmdb` and `src/rpc/zmq_*` — with
-`MONERO_PRECOND`, `MONERO_CHECK`, `MONERO_UNWRAP` and `MONERO_THROW` — and
-where `src/p2p`, `levin_notify.cpp` and the daemon command parser call into
-`src/net`. The consensus code (`cryptonote_basic`, `cryptonote_core`,
-`blockchain_db`) does not use it.
-
-**Logging.** `MERROR` / `MWARNING` / `MINFO` / `MDEBUG` / `MTRACE` expand
-through `MCERROR` → `MCLOG` → `MCLOG_TYPE`, gated by a category string that is
-a **per-translation-unit macro**: every `.cpp` does
-`#undef MONERO_DEFAULT_LOG_CATEGORY` then `#define` its own. Consequences:
-
-- **Arguments are only evaluated if the category and level pass.** A logging
-  statement must never carry a needed side effect.
-- **Grepping for a category string finds the single `#define`, never the call
-  sites.** To find what writes to `net.dns`, find the file that defines it.
-- **`LOG_PRINT_L0` does not mean level 0.** `L0 → MWARNING`, `L1 → MINFO`,
-  `L2 → MDEBUG`, `L3 → MTRACE`.
-- **`MGINFO` and friends hardcode the category `"global"`**, ignoring the
-  file's own, and every preset enables `global` at INFO or finer — so they
-  always print.
-- **Category matching is last-match-wins, not most-specific-wins** — the
-  registry iterates `m_categories` with a `const_reverse_iterator`.
-- `external/easylogging++` is vendored **and locally patched**: the whole
-  category system Monero depends on is a Monero addition.
-- The M\* macros are not variadic, so a top-level comma in the logged
-  expression is a compile error.
-
-**Other facts worth having.** `src/common/i18n.h` is a stub —
-`i18n_translate(str, context)` returns `str` and there is no `i18n.cpp`
-anywhere in the tree, so every `tr("...")` is a no-op today.
-`src/common/timings.cc` and `src/common/aligned.c` are not `.cpp`, so a
-`*.cpp` glob misses them. `stack_trace.cpp` compiles only under the
-`STACK_TRACE` option and interposes on `__cxa_throw` process-wide.
-`memwipe` and `wipeable_string` live in `contrib/epee`, not here.
+- **Log category matching takes the last match, not the most specific.** The
+  order of a `--log-level` string matters.
+- **The category system is a local addition to `external/easylogging++`.**
+  Upstream documentation does not describe it.
+- `src/common/timings.cc` and `src/common/aligned.c` are not `.cpp`, so a
+  `*.cpp` glob misses them.
+- `stack_trace.cpp` replaces `__cxa_throw` for the whole process. It is
+  compiled only under the `STACK_TRACE` option.

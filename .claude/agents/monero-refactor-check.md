@@ -53,17 +53,18 @@ swapped where the first could throw is a different program.
 The generic list above is not enough here, because several of Monero's
 observables are invisible in a diff:
 
-- **Serialization field order is the wire format.** Reordering two `FIELD` or
-  `KV_SERIALIZE` lines changes the blob, and for a transaction or block the
-  blob is the hash and the hash is consensus. A "tidy-up" of a serializer is
-  never behaviour-neutral until you have checked the order.
+- **Serialization field order is the wire format in the binary serializer.**
+  Reordering two `FIELD` lines changes the blob, and for a transaction or block
+  the blob is the hash and the hash is consensus. A "tidy-up" of a serializer is
+  never behaviour-neutral until you have checked the order. `KV_SERIALIZE` lines
+  are the exception: epee writes a section in key order, so their order does not
+  matter, but renaming the member renames the field.
 - **The macros are not equivalent to each other.** `KV_SERIALIZE` versus
   `KV_SERIALIZE_OPT` differs on a missing field; `CHECK_AND_ASSERT_MES`
   returns where `CHECK_AND_ASSERT_THROW_MES` throws; `THROW_WALLET_EXCEPTION_IF`
-  is a bare `if` with no `do { } while(0)`, so an `else` moved next to it binds
-  to the macro's hidden `if`. Swapping one for another is a behaviour change
-  dressed as a style change. Expand them (`g++ -E -I contrib/epee/include -I
-  src`) rather than reading them.
+  throws when its condition is true, the opposite polarity. Swapping one for
+  another is a behaviour change dressed as a style change. Expand them (the
+  `g++ -E` command at the end of `macros.md`) rather than reading them.
 - **Validation order is observable to a peer.** Two checks swapped give a
   different error for the same bad input, which is a fingerprinting difference
   and sometimes a consensus one, because the checks do not all cost the same.

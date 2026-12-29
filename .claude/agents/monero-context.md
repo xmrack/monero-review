@@ -84,7 +84,7 @@ can skim, which is why an unchecked one deserves a close read.
 
 ## Monero knowledge, shared with every review here
 
-In `.claude/references/monero/` (`README.md` indexes it). Over 300 KB, so read
+In `.claude/references/monero/` (`README.md` indexes it). It is large, so read
 by need.
 
 Before you form a theory, read:
@@ -99,15 +99,15 @@ Before you form a theory, read:
   `subsystems-fcmp-carrot.md` for `src/fcmp_pp`, `src/carrot_*`, the curve
   trees or `external/mx25519` -- the others describe master, where no
   consensus check runs FCMP++ or Carrot code (the DB tree code is behind
-  `ENABLE_FCMP_INTEGRATION`; see `codebase-notes.md`, "FCMP++ work").
+  `ENABLE_FCMP_INTEGRATION`; see `subsystems-fcmp-carrot.md`, "On master").
 
 On demand: `macros.md` **before you trust a grep** (most control flow and
 every wire-facing serializer is macro-generated), `flows.md`,
 `errors-and-concurrency.md` before you call something unhandled or a race,
-`navigation.md`, `architecture.md`, `codebase-notes.md`, `coding-style.md`,
-`build-and-tests.md`. For what audits, papers and past incidents found:
-`audits-crypto.md`, `audits-fcmp-carrot.md`, `past-vulnerabilities.md`, and
-`privacy-and-network.md` for every privacy verdict.
+`navigation.md`, `architecture.md`, `build-and-tests.md`. For what audits,
+papers and past incidents found: `audits-crypto.md`, `audits-fcmp-carrot.md`,
+`past-vulnerabilities.md`, and `privacy-and-network.md` for every privacy
+verdict.
 
 ## Rules every agent here applies the same way
 

@@ -1,541 +1,518 @@
 # Refutation patterns
 
-Candidate findings in this codebase die for a small number of recurring
-reasons. Check the relevant ones before reporting anything — each has produced
-false positives in past review work.
+Claims about this tree that look right and are usually false. Each entry says
+what kills the claim and when the claim is still real. Match your candidate
+against them before you report it.
 
-State in the report which of these you checked. "I confirmed the serializer
-does not cap this" is evidence; silence is not.
+Name the guard you checked and why it does or does not hold on the head under
+review. A refutation is not a standing fact: a pull request can remove the
+guard or add the path it says does not exist.
+
+Checked against master `3a81cc80b` (2026-12-28). Branch claims name
+`01a30a80a` (2026-12-12).
 
 ## The serializer already bounds it
 
-Monero's serialization layer imposes limits before application code ever sees
-a value, so an "attacker-controlled count drives a huge allocation" finding is
-often unreachable in practice.
+**Claim:** an attacker-chosen count drives a huge allocation or an
+out-of-range index.
 
-Before reporting one, read the actual serializer for the type — in
-`src/serialization/` and `contrib/epee/include/serialization/` — and find the
-constraint on the field. Look for `FIELD`/`VARINT_FIELD` macros with explicit
-checks, `*_MAX`/`*_LIMIT` constants, and any `if (n > ...) return false` in the
-read path.
+**Why it usually fails, consensus archive** (`src/serialization/`):
 
-This is the most common way a genuine memory-safety *primitive* turns out to
-have no reachable path. The primitive being real is not the finding; reaching
-it is.
+- `do_serialize_container` rejects a count above the bytes that remain.
+  `do_reserve` limits memory taken up front to a small multiple of them.
+- `prepare_custom_vector_serialization` compares the count with remaining
+  bytes divided by the element's minimum wire size.
+- `transaction_prefix` also caps inputs, outputs and total ring members while
+  it parses (`MAX_VIN_COUNT`, `MAX_TOTAL_KEY_OFFSETS` and others in
+  `cryptonote_basic.h`).
 
-It does not hold for Boost archives (`portable_binary_iarchive`,
-`binary_iarchive`), used by the wallet cache's legacy fallbacks: their vector,
-deque and list loaders size from a count read from the stream with no
-remaining-bytes check. The p2pstate file's `load_peers`
-(`net_peerlist.cpp`) does `elems.reserve(size)` the same way.
+**Why it usually fails, epee binary storage** (`portable_storage_from_bin.h`):
+an array count may not exceed remaining bytes divided by `ps_min_bytes` of the
+element.
+
+**Still real when:**
+
+- The bound is proportional, not absolute. One wire byte can buy a whole
+  `sizeof(T)` element or an epee `section` node, so measure the ratio.
+- The input is epee binary on the server side of RPC. No `limits_t` applies
+  there (`trust-boundaries.md` §3).
+- The input is a Boost archive (`portable_binary_iarchive`,
+  `binary_iarchive`). Its vector, deque and list loaders size from the
+  stream's count with no check against the input size.
+  `wallet2::load_wallet_cache` falls back to them for any cache the native
+  parser rejects.
+
+`load_peers` (`src/p2p/net_peerlist.cpp`) also reserves from an unchecked
+count, but `peerlist_storage::open` catches the throw, and the p2pstate file
+is local.
 
 ## Proof-dimension bugs in RingCT and Bulletproofs+
 
-Indexing and buffer-sizing bugs in `src/ringct/` verification are frequently
-fenced off because the proof's dimensions are checked before the arithmetic
-that would overflow. For Bulletproofs+ the checks are split across three
-places: the serializer (`BulletproofPlus` in `src/ringct/rctTypes.h`: `L`
-non-empty, `L.size() == R.size()`); `expand_transaction_1` in
-`src/cryptonote_basic/cryptonote_format_utils.cpp`, which requires exactly one
-proof with `L.size() >= 6` and enough capacity for `vout.size()`, then rebuilds
-`V` from `outPk` (`V` is not serialized); and the verifier's first pass
-(`bulletproof_plus_VERIFY` in `src/ringct/bulletproofs_plus.cc`:
-`V.size() <= maxM`, `L.size() == 6+logM`, `max_length < 32`) before it sizes
-`maxMN`. Trace the dimension field from the wire to the arithmetic and identify
-every check on the way, in all three. If the only way to reach the bug is a proof shape one
-of them rejects, it is at most a hardening note.
+**Claim:** a malformed Bulletproofs+ proof overflows an index or a buffer size
+in `src/ringct/`.
 
-FCMP++ proofs have no transaction type on master (`RCTType*` in
-`src/ringct/rctTypes.h` ends at `RCTTypeBulletproofPlus`); the staged code in
-`src/fcmp_pp` has no wire format yet to bound its inputs, so this refutation
-does not apply to it.
+**Why it usually fails:** three places check the shape before the arithmetic.
+Trace the field through all three.
+
+- The serializer: `BulletproofPlus` in `rctTypes.h` needs `L` non-empty and
+  `L.size() == R.size()`. `serialize_rctsig_prunable` checks the proof count
+  and capacity against the outputs.
+- `expand_transaction_1` (`cryptonote_format_utils.cpp`): exactly one proof,
+  `L.size() >= 6`, capacity for `vout.size()`. It then rebuilds `V` from
+  `outPk`, because `V` is not on the wire.
+- The first pass of `bulletproof_plus_VERIFY` (`bulletproofs_plus.cc`):
+  `V.size() <= maxM`, `L.size() == 6+logM` and `max_length < 32`, all before
+  it sizes `maxMN`.
+
+**Still real when:**
+
+- The caller skips the first two.
+  `src/multisig/multisig_tx_builder_ringct.cpp` and
+  `src/device_trezor/trezor/protocol.cpp` build the proof struct themselves,
+  so only the verifier's own pass protects them.
+- The path relies on `expand_transaction_1` for a coinbase, a v1 transaction
+  or `RCTTypeNull`. It returns true for those before any proof check. With
+  `base_only` it skips the proof checks for every type.
+- The proof is FCMP++. Master has no wire format for it, so nothing bounds the
+  inputs of `src/fcmp_pp`. On the branch, `serialize_rctsig_prunable` reads
+  exactly `fcmp_pp_proof_len` bytes, and `membership_proof_len` throws on an
+  input or layer count out of range.
 
 ## The config option defaults to off
 
-Non-default is not the same as rare. Apply Modifier 4 under Severity in
-`trust-boundaries.md`: the option lowers the rating only if few people run it.
-Options common in real deployments do not lower it: `--restricted-rpc` and
-`--rpc-restricted-bind-port` (public remote nodes), `--public-node`,
-`--tx-proxy`, `--anonymous-inbound`, `monero-wallet-rpc` itself, and
-`--zmq-pub` (P2Pool miners enable it; the ZMQ RPC server is on by default
-unless `--no-zmq`). Options that are rare or dangerous by name do lower it:
-`--dangerous-unverified-import` in `monero-blockchain-import`,
-`--disable-rpc-login` on a non-loopback wallet-rpc, a debug build.
+**Claim killed too early:** "non-default, so LOW". Off by default is not the
+same as rare. Modifier 4 under Severity in `trust-boundaries.md` lists which
+options lower a rating.
 
-Find the default — in the option's declaration, not in documentation — and
-state it, along with who runs the non-default value. Wallet and daemon both
-have options that sound enabled but are not.
+Two that surprise: the ZMQ RPC server is on unless `--no-zmq` is given, and
+P2Pool miners run with `--zmq-pub`. `--public-node` is also common.
+
+Read the default in the option's declaration, not in documentation. Say who
+runs the other value.
 
 ## The RPC handler is restricted
 
-The daemon RPC distinguishes restricted (public) from unrestricted
-(full-admin) clients. Gating happens in two places: the `!m_restricted`
-conditions on `MAP_URI_AUTO_JON2_IF` / `MAP_JON_RPC_WE_IF` entries in
-`src/rpc/core_rpc_server.h`, which hide a method entirely, and `m_restricted`
-checks inside handlers in `src/rpc/core_rpc_server.cpp`, which cap or strip
-results. A handler reachable only by an unrestricted client is generally not a
-finding, because that client can already do far worse by design. Confirm the
-handler's actual gating in both places before claiming remote reach — do not
-assume from the method name.
+**Claim:** a remote client abuses this RPC method.
 
-**This refutation does not cover who can reach the unrestricted port.** It
-answers one question only: given a client already speaking to the admin
-interface deliberately, is this handler extra power. It says nothing about a
-request the operator never made.
+**Why it may fail:** only an unrestricted client can reach it, and that client
+is already trusted with far more. Check both gates, because the method name
+does not tell you:
 
-The daemon is unrestricted BY DEFAULT (`core_rpc_server::arg_restricted_rpc`
-defaults to `false`; the main port binds loopback with no login unless
-configured). So a page in a browser, or any other process on the machine,
-issuing a cross-site or otherwise unattended request to `127.0.0.1:18081` is
-not "a client that can already do far worse" — it is an attacker who was
-never given the admin interface and took it. Reach of that shape is a finding,
-and the severity table's `Unrestricted-RPC-only` row does not apply to it.
+- `!m_restricted` on the `_IF` map entries in `src/rpc/core_rpc_server.h`
+  hides a method. `MAP_URI_AUTO_BIN2` and `MAP_JON_RPC` have no `_IF` form, so
+  those methods are always public.
+- `const bool restricted = m_restricted && ctx` inside a handler caps or
+  strips the result. A null `ctx` is an internal call and is unrestricted.
 
-The concrete shape: `MAP_URI_AUTO_JON2_IF` in
-`contrib/epee/include/net/http_server_handlers_map2.h` does not check the HTTP
-method, and `epee::serialization::json::load_from_json`
-(`contrib/epee/include/storages/portable_storage_from_json.h`) accepts an
-empty or whitespace-only body as an empty object. A body-less cross-site `GET`
-to `/stop_daemon` therefore reaches `on_stop_daemon` on a default daemon; the
-`Origin` header only decides the CORS response headers
-(`contrib/epee/include/net/http_protocol_handler.inl`), not whether the
-handler runs. A
-verifier citing this section against that shape of candidate has cited the
-wrong section.
+**Still real when:**
 
-So before refuting on this basis, say which of the two it is: an operator who
-opened the admin interface on purpose, or a request that arrived without one.
+- The request reaches the admin port without the operator opening it. The
+  daemon is unrestricted by default on loopback with no login, so a web page
+  or another local process is an attacker there, not an admin. This entry
+  never refutes that shape. See `trust-boundaries.md` §2, which has the
+  body-less `GET` to `/stop_daemon`.
+- The same data is served by ZMQ RPC. It has its own switch,
+  `--restricted-zmq-rpc`, its own method list and its own limits.
+
+Say which case you have: an operator who opened the admin interface, or a
+request that arrived without one.
 
 ## No Monero client sends an empty request body
 
-An empty HTTP request body never comes from Monero's own clients. epee's
-client helpers serialise the request struct before sending:
-`invoke_http_json` (`contrib/epee/include/storages/http_abstract_invoke.h`)
-calls `store_t_to_json`, so the body is at least `{}`, and passes it to
-`transport.invoke`; `invoke_http_json_rpc` wraps it, and `invoke_http_bin`
-sends `store_t_to_binary` output. The wallet's daemon calls all go through
-these.
+**Claim:** changing how the daemon treats an empty HTTP body breaks wallets.
 
-So a change to how the daemon treats an empty body affects third-party tooling
-only, not wallet-to-daemon traffic. Say which population a finding of that
-shape reaches before assigning severity.
+**Why it fails:** `invoke_http_json`, `invoke_http_json_rpc` and
+`invoke_http_bin` (`contrib/epee/include/storages/http_abstract_invoke.h`)
+serialize the request struct first, so the body is at least `{}`. All wallet
+and daemon-console calls use them. The change reaches third-party tooling
+only.
 
-This narrows the *legitimate-client* population only. It does not refute an
-attacker sending an empty body: `json::load_from_json` accepts one as `{}`
-(see the previous section), so body-less requests, including cross-site
-`GET`s, reach JSON URI handlers.
+**Still real when** an attacker sends the empty body. `json::load_from_json`
+reads it as `{}`, so it reaches any JSON URI handler without required fields.
+`/json_rpc` rejects it, because it carries no `method`.
 
 ## Boost already throws
 
-`boost::regex` has a complexity limit and throws when a match exceeds it, and
-the exposed callers catch: the epee HTTP server's regexes
-(`http_protocol_handler.inl`) run under `handle_recv`, which
-`abstract_tcp_server2.inl` wraps in `CATCH_ENTRY_SWALLOW_EX`, and the one
-caller-supplied pattern, `req.tag` with `req.regexp` in
-`wallet_rpc_server::on_get_accounts`, is compiled and matched inside the
-handler's `try`. Catastrophic-backtracking findings against `boost::regex` are
-refuted by default: to report one you must show both that the limit does not
-trigger and that the throw is not caught. List the users with
-`grep -rln 'boost::regex' src contrib/epee` and re-check any new one.
+**Claim:** catastrophic backtracking in a `boost::regex` hangs the process.
 
-Similar shape for `boost::asio` timeouts and Boost container bounds — check for
-the library-level guard before assuming application code is the only defence.
+**Why it usually fails:** Boost counts matcher states and throws past a limit,
+and the exposed callers catch:
+
+- The epee HTTP server's patterns run under `handle_recv`, which
+  `abstract_tcp_server2.inl` wraps in `CATCH_ENTRY_SWALLOW_EX`.
+- The one caller-supplied pattern, `req.tag` with `req.regexp` in
+  `wallet_rpc_server::on_get_accounts`, is compiled and matched inside the
+  handler's `try`.
+
+**Still real when:**
+
+- The cost before the throw matters. The limit grows with the square of the
+  input length, up to 100 million states. It also grows with the square of the
+  pattern size, which a wallet RPC client chooses. Argue CPU cost per request,
+  not a hang.
+- The caller has no `try`. The wallet's HTTP client matches the daemon's
+  headers (`contrib/epee/include/net/http_client.h`) and lets the throw reach
+  the `wallet2` caller.
+- The pattern is `std::regex`, which has no such limit. `rpc_version_str.cpp`
+  uses it, today only for the daemon console.
+
+List the users with `grep -rln 'boost::regex' src contrib/epee`.
 
 ## An existing assertion covers it
 
-Look for `CHECK_AND_ASSERT_MES`, `CHECK_AND_ASSERT_THROW_MES`,
-`THROW_WALLET_EXCEPTION_IF`, and plain `if (...) return false` in the call
-chain. A macro two frames up often makes the local-looking bug unreachable.
-Note that they differ in kind: `CHECK_AND_ASSERT_MES` logs and returns, the
-`THROW` forms throw, and a plain `assert` compiles out of release builds
-(`-DNDEBUG` in `CMakeLists.txt`) — if your refutation depends on an assertion,
-say which kind it is.
+Walk two frames up before you call a check missing. Say which kind of
+assertion you rely on, because they differ:
+
+- `CHECK_AND_ASSERT_MES` logs and returns a value.
+- `CHECK_AND_ASSERT_THROW_MES` and `THROW_WALLET_EXCEPTION_IF` throw.
+- `CHECK_AND_ASSERT_MES_NO_RET` only logs and returns from a void function.
+- Plain `assert` is gone from release builds (`-DNDEBUG`), so it refutes
+  nothing there.
 
 ## The caller already validated it
 
-C++ makes this easy to miss: the dangerous function is a private helper with
-one or two callers that both check the precondition. Use the symbol index
-(`cscope -d -L3 <fn>`) to enumerate callers rather than assuming, then read each
-one. A helper with no external caller is not remotely reachable.
+A private helper with one or two callers that both check the precondition is
+not a finding. List the callers with `rtool` or `cscope` (`navigation.md`) and
+read each one. Include callers that a macro or a dispatch map hides.
 
 ## A Tor or I2P peer reaches this protocol handler
 
-Off the public zone, `is_filtered_command` (`src/p2p/net_node.cpp`) passes
-only `COMMAND_HANDSHAKE`, `COMMAND_TIMED_SYNC` and `NOTIFY_NEW_TRANSACTIONS`.
-`BEGIN_INVOKE_MAP2(node_server)` (`src/p2p/net_node.h`) runs it before
-`CHAIN_INVOKE_MAP_TO_OBJ_FORCE_CONTEXT(m_payload_handler, ...)` hands the
-command to `t_cryptonote_protocol_handler`. So a block, chain, get-objects or
-txpool-complement handler with no `get_zone()` check is not reachable from a
-hidden peer. Read the filter's allowlist on the head you are reviewing before
-you propose one.
+**Claim:** a hidden peer can send block, chain, get-objects, txpool-complement
+or transaction-pool-hash messages.
+
+**Why it fails:** off the public zone, `is_filtered_command`
+(`src/p2p/net_node.cpp`) passes only `COMMAND_HANDSHAKE`, `COMMAND_TIMED_SYNC`
+and `NOTIFY_NEW_TRANSACTIONS`. `BEGIN_INVOKE_MAP2(node_server)` runs it before
+the payload handler sees the command. A handler without a `get_zone()` check
+is therefore not a gap.
+
+**Still real when** the zone is public. The zone comes from how the connection
+arrived, not from the peer's network. An operator who forwards a hidden
+service to the ordinary P2P port makes its visitors public-zone peers from
+loopback.
 
 ## The type is wide enough
 
-Before claiming integer overflow, check the actual types involved, including
-any promotion. `size_t` on 64-bit does not overflow at values an attacker can
-realistically supply through a size-limited message. On a 32-bit target it
-may: `size_t`, `long` and pointer arithmetic are 32 bits there.
+**Claim:** a `size_t` computation overflows.
 
-So the refutation must say whether a 32-bit target ships and check the
-arithmetic there. On master the Guix release hosts (`HOSTS` in
-`contrib/guix/guix-build`) are all 64-bit, but CI
-(`.github/workflows/depends.yml`) still builds i686 Linux and ARMv7 Android,
-and `contrib/depends` builds 32-bit hosts for anyone compiling their own.
-Re-check those lists on the head you are reviewing.
+**Why it usually fails:** the input is size-limited, and every Guix release
+host is 64-bit (`HOSTS` in `contrib/guix/guix-build`).
+
+**Still real when:**
+
+- The value is narrowed first, to `int`, `uint32_t` or, on Windows, `long`.
+- The target is 32-bit. CI builds i686 Linux and ARMv7 Android
+  (`.github/workflows/depends.yml`), and `contrib/depends` builds more for
+  self-compilers. Rate it for those users only.
 
 ## The race is actually serialized
 
-Before reporting concurrent access, establish that two threads genuinely reach
-the state at once. A great many candidates turn out to be sequenced by an
-existing lock or by the refresh cycle. This matters beyond a yes/no: if an
-operation is serialized, an attacker-influenced write to it is *deterministic*
-rather than racy, which is a different (often stronger, sometimes weaker) claim
-than the one the first pass made. Name the lock, or name the two call sites that
-run concurrently.
+Before you report concurrent access, name the two call sites that run at the
+same time and the threads that run them. Many candidates are ordered by a lock
+or by the refresh cycle (`errors-and-concurrency.md`).
+
+A serialized write that an attacker influences is not dead. It is
+deterministic, which can be the stronger claim.
 
 ## The divergent path does not ship
 
-For code with multiple implementations of the same computation — interpreter
-versus JIT, with and without hardware acceleration, per architecture — a
-difference between paths is only a consensus break if both paths run on real
-nodes. Establish which are built and used in production before assigning
-severity. A divergence on an architecture or build option nobody ships is a LOW.
+**Claim:** two implementations of one computation disagree, so the chain can
+split.
+
+**Why it may fail:** a split needs both paths on real nodes. A difference on
+an architecture or option nobody ships is LOW.
+
+**Still real when** release binaries carry both paths. These do:
+
+- RandomX: the x86, ARM64 and RISC-V JITs and the interpreter.
+  `randomx_get_flags` picks at run time, and the `MONERO_RANDOMX_UMASK`
+  environment variable turns features off.
+- CryptoNight (`slow-hash.c`): AES-NI or ARMv8 AES, with a software-AES
+  fallback that `MONERO_USE_SOFTWARE_AES` forces. RISC-V builds have only the
+  portable version.
+
+Code for 32-bit ARM reaches only CI and self-compilers. See "Parallel
+implementations" in `lenses.md` for more pairs.
 
 ## The construction already constrains it
 
-In proof systems, an operation that looks wrong in isolation is often
-constrained by the surrounding protocol. Divisor arithmetic modulo the field
-prime, and point-versus-negation handling, have both repeatedly looked like
-breaks and turned out to be fine once the protocol's own constraints were taken
-into account. Read the construction, not just the function.
+A step that looks wrong alone can be constrained by the rest of the proof.
+Divisor arithmetic and point-versus-negation handling have both looked like
+breaks and were fine under the protocol's own constraints. Quote the
+constraint that closes the gap, or say that you did not find one.
 
 ## Not refutations: "nobody reaches it" and "it is not live yet"
 
-Neither kills a candidate. If the defect is real and nothing guards it, but no
-attacker path exists today (no production caller, only trusted configuration
-feeds it), it holds at LOW. Staged FCMP++ code, and anything only a future hard
-fork switches on, is rated on the path it will have once live. "Not
-consensus-reachable today" tells a maintainer when the bug starts to matter. It
-does not make the bug go away. See the finding standard in
-`.claude/specs/finding-spec.md`.
+Neither kills a candidate. A real defect with no attacker path today holds at
+LOW: no production caller, or only trusted configuration feeds it. Staged
+FCMP++ code, and anything a future hard fork switches on, is rated on the path
+it will have once live (Modifier 5 under Severity in `trust-boundaries.md`).
+See the finding standard in `.claude/specs/finding-spec.md`.
 
-FCMP++ is not scheduled on master: there is no FCMP++ `HF_VERSION_*`, no
-`RCTType` for it, and `git grep -n fcmp_pp -- src ':!src/fcmp_pp'` finds only
-two CMake lines. Pull requests in the review queue add the callers and the
-fork gating. Judge the staged code as if it were activated (Modifier 5 under
-Severity in `trust-boundaries.md`).
+FCMP++ is not scheduled on master. There is no FCMP++ `HF_VERSION_*` and no
+`RCTType` for it, and only tests call the proof verifier. The curve tree is
+not caller-free: with `ENABLE_FCMP_INTEGRATION`, `BlockchainDB::add_block`
+grows it and LMDB stores and migrates it. See "On master" in
+`subsystems-fcmp-carrot.md`.
 
 **No caller is not a dead end.** "No caller" in these references describes
-master; the head you are reviewing may differ. Grep the head first: a pull
-request that adds a caller is the case to trace. Callers outside the diff are
-in scope, so never leave one untraced because it is outside this pull request.
+master. Grep the head first: a pull request that adds a caller is the case to
+trace, even when the caller is outside the diff.
+
 Where no caller exists on the head, treat every argument as
-attacker-controlled unless the function's contract or the FCMP++ design
-constrains it, and cite what does. How a future caller will use the code
-is not a gap to report. It is the analysis to do.
+attacker-controlled, unless the function's contract or the FCMP++ design
+constrains it. Cite what does. How a future caller will use the code is not a
+gap to report. It is the analysis to do.
 
 ## `CarrotOutputPairV1` skips torsion clearing by contract
 
-`fcmp_pp::curve_trees::output_to_tuple` does not clear torsion for a
-`CarrotOutputPairV1`, which looks like a small-order point reaching
-`point_to_ed_derivatives`. That is the type's contract: the comment above
-`struct CarrotOutputPairV1` in `src/fcmp_pp/fcmp_pp_types.h` ("No torsion")
-makes torsion-freeness a precondition on whoever constructs one, and
-`output_checked_for_torsion` in `src/fcmp_pp/fcmp_pp_types.cpp` returns true
-for it. The only checks left in `output_to_tuple` do not cover the case: the
-torsion re-check is a plain `assert` under `!defined(NDEBUG)` (see "An existing
-assertion covers it"), and the release-build check rejects only the identity.
+**Claim:** `fcmp_pp::curve_trees::output_to_tuple` lets a torsioned point into
+the tree, because it does not clear torsion for a `CarrotOutputPairV1`.
 
-What a skipped check costs, in a release build: `point_to_ed_derivatives`
-in `src/fcmp_pp/fcmp_pp_crypto.cpp` rejects only `EC_I` and bytes that do
-not decode, and `ge_frombytes_vartime` in `src/crypto/crypto-ops.c` accepts
-x=0 with sign bit 0. So the order-2 point (0,-1) as a Carrot `O` or `C`
-passes with `one_minus_y_mul_x` zero. `CurveTrees::outputs_to_leaves` in
-`src/fcmp_pp/curve_trees.cpp` then fails `fe_batch_invert` (which returns
--1 on a zero product) at a `CHECK_AND_ASSERT_THROW_MES` placed after the
-Step 1 per-output `try`/`catch`, so the throw aborts the whole
-`get_tree_extension` call. A Carrot point with other torsion is inserted
-silently. One constructor that skips the check therefore halts tree growth
-for every output in that call, and the other torsion classes go into the
-tree unnoticed.
+**Why it fails:** the type promises torsion-free points ("No torsion" above
+the struct in `fcmp_pp_types.h`), and whoever constructs one must have
+checked. The torsion re-check in `output_to_tuple` is a plain `assert`, absent
+from release builds. The release check rejects only the identity.
 
-On master the only explicit constructor is `cryptonote::to_output_pair`
-(`cryptonote_format_utils.cpp`), for a `txout_to_carrot_v1` output, and
-`check_output_types` rejects that type at every hard-fork version, so no
-untrusted point reaches the skip there (check with
-`git grep -n CarrotOutputPairV1`; the FCMP++ branch adds more). The binary
-deserializer builds one too (`VARIANT_TAG(binary_archive,
-fcmp_pp::CarrotOutputPairV1, 0x71)` in `fcmp_pp_serialization.h`), today only
-from the database's `locked_outputs` rows; a new `parse_binary` of an
-`OutputPair` or `UnifiedOutput` from outside is a constructor too. Two limits:
+On master no untrusted point reaches the skip. The one explicit constructor,
+`cryptonote::to_output_pair`, builds it only for `txout_to_carrot_v1`, which
+`check_output_types` rejects at every fork version. On the branch, consensus
+checks both points with `rct::verPointsForTorsion`.
 
-- **It expires when a constructor appears.** Code that wraps outputs in a
-  `CarrotOutputPairV1` must first check BOTH the output pubkey and the
-  commitment for torsion. A pull request adding one without both checks is a
-  finding; retarget the candidate at that code and re-run the grep on the head
-  you are reviewing.
-- **Per "Not refutations" above, rate on the live path.** Once outputs flow
-  into this type, an unchecked point is rated as the consensus or wallet
-  defect it becomes, not as staged code.
+**Still real when** a constructor does not check BOTH the output key and the
+commitment. Retarget the candidate at that code:
+
+- List constructors with `git grep -n CarrotOutputPairV1` and callers of
+  `to_output_pair`. The branch has more, in the wallet and in `carrot_impl`.
+- Deserialization is a constructor too (`VARIANT_TAG` in
+  `fcmp_pp_serialization.h`). Master parses `UnifiedOutput` only from the
+  database's `locked_outputs` rows. A `parse_binary` of outside bytes would be
+  new.
+
+**What a missing check costs in a release build:**
+
+- The order-2 point (0,-1) passes `point_to_ed_derivatives`, then fails
+  `fe_batch_invert` in `CurveTrees::outputs_to_leaves`. That throw is outside
+  the per-output `try`, so it aborts tree growth for every output in the call.
+- Any other torsioned point goes into the tree silently.
 
 ## `CurveTrees` chunk widths are not an input
 
-The `CurveTrees::CurveTrees` constructor in `src/fcmp_pp/curve_trees.h`
-checks `c1_width` and `c2_width` only with a plain `assert`, so in a release
-build a width of 0 or 1 divides by zero or loops in
-`CurveTrees::n_elems_per_layer` (`src/fcmp_pp/curve_trees.cpp`). That is not
-a reachable defect: `curve_trees_v1` defaults to the source constants
-`SELENE_CHUNK_WIDTH` and `HELIOS_CHUNK_WIDTH`, and no peer, RPC field, config
-or database value supplies a width -- list the constructions with
-`git grep -n 'curve_trees_v1(' -- src`. The widths are fixed by the FCMP++
-design, and changing one changes the consensus tree. A width-0/1 proposal
-against `CurveTrees` is hardening, not a finding; it becomes one only if a
-pull request lets a width arrive from outside the source.
+**Claim:** a chunk width of 0 or 1 divides by zero or loops forever in
+`CurveTrees::n_elems_per_layer`, because the constructor checks widths only
+with `assert`.
+
+**Why it fails:** the widths are the source constants `SELENE_CHUNK_WIDTH` and
+`HELIOS_CHUNK_WIDTH`, the defaults of `curve_trees_v1`. No peer, RPC field,
+option or database value supplies one. Only tests pass others.
+
+**Still real when** a pull request lets a width arrive from outside the
+source. List the constructions with `git grep -n 'curve_trees_v1(' -- src`.
 
 ## It is test-only code
 
-Changes under `tests/` do not ship. They matter if they also modify non-test
-code, or if they remove a guard:
+Changes under `tests/` do not ship. They still matter when they remove a
+guard:
 
-- A pull request that deletes or weakens a test guarding a consensus rule or a
-  past bug (`tests/core_tests`, unit tests that encode consensus behaviour, a
-  regression test) is not dismissed as test-only. It removes the guard on that
-  rule, and the next change that breaks the rule passes CI. Say which rule
-  loses its test.
-- Weakening a fuzz harness (`tests/fuzz`) is a coverage loss to note, worth a
-  LOW note, not a vulnerability report.
+- Deleting or weakening a test that encodes a consensus rule or a past bug is
+  a finding about that rule. Say which rule loses its test.
+- Weakening a fuzz harness (`tests/fuzz`) is a coverage loss, worth a LOW
+  note.
 
 ## A wrong return value the API tells the caller not to trust
 
-A function that returns the wrong boolean is a bug. It is a SECURITY finding
-only if something acts on the boolean and does damage. Three questions settle
-it, and all three have to go your way:
+**Claim:** a function reports success when nothing happened.
 
-1. **Does any state change behind the wrong answer?** No funds moved, no file
-   written, no key touched means the caller was misinformed and nothing else
-   happened. A wrong answer with no act behind it is a correctness bug.
-2. **Does the API document a second check the caller is required to make?**
-   The wallet API in `src/wallet/api/wallet2_api.h` pairs many calls with
-   `status()` and `errorString()`, and says so in the header. A caller that
-   skips a documented check is a caller with a bug, and you are then reporting
-   somebody else's hypothetical code rather than this tree.
-3. **Is there an in-tree caller that actually gets hurt?** Find it. "An
-   external consumer might" is not a path, and neither is a shape a user
-   reaches by mistyping an address, because there is no attacker in it.
+It is a security finding only when all three answers are yes:
 
-MEASURED: `PendingTransactionImpl::commit` was proposed as reporting
-success after broadcasting nothing. It died on all three questions at once:
-nothing is broadcast so no state moves, the header documents the `status()`
-check that catches it (in `src/wallet/api/wallet2_api.h` the doc comments on
-`createTransactionMultDest`, `createTransaction` and
-`createSweepUnmixableTransaction` all say "caller is responsible to check
-PendingTransaction::status()"), and the only in-tree caller,
-`WalletImpl::submitTransaction` in `src/wallet/api/wallet.cpp`, builds its own pending transaction through
-`load_tx` and never holds an errored empty object.
+1. Does state change behind the wrong answer: funds, a file, a key?
+2. Is the caller left without a documented second check?
+   `src/wallet/api/wallet2_api.h` tells callers to check `status()` and
+   `errorString()`.
+3. Does an in-tree caller get hurt? "An external consumer might" is not a
+   path, and neither is a user's typo.
 
-The mechanism on master: in `src/wallet/api/pending_transaction.cpp` the only
-`m_status = Status_Ok` assignments are in the `PendingTransactionImpl`
-constructor and the save-to-file success branch of `commit`. The broadcast
-branch of `commit` sets `m_status` only from its `catch` blocks, so an empty
-`m_pending_tx` returns `true` off the constructor's optimistic initial value.
-Re-read the function on the head you are reviewing before citing it.
+**Settled:** `PendingTransactionImpl::commit` returns true for an empty
+`m_pending_tx`, because `m_status` starts as `Status_Ok` and the broadcast
+branch changes it only in its `catch` blocks. It is not harmful, because
+nothing is broadcast and no wallet state changes. A failed `create*` call
+copies its error into the object, so `commit` returns false there. The
+remaining case is a set that is empty without an error, such as a sweep with
+nothing to sweep, and `txCount()` shows it.
 
-Where it dies here it is usually still worth telling a maintainer, because the
-author did not mean to write it. That is what `## Needs human review` is for:
-no severity, no vote, and the input that tells the two versions apart. Refuting
-a security claim is not the same as deciding the code is fine.
+A claim that dies here can still be a bug the author did not intend. Send it
+to `## Needs human review` with the input that shows it, without a severity.
 
 ## Nothing in the tree calls it, so the operator has to
 
-A defect in a public-API method that no in-tree code reaches is not a defect an
-attacker reaches either. Somebody has to call it, and the only somebodies are
-the wallet's own operator driving an embedding application -- the GUI, Feather,
-a mobile wallet -- none of which are in this repository. A hostile daemon can
-widen the window once the call is in flight; it cannot start the call.
+**Claim:** an attacker triggers a defect in a public wallet API method.
 
-So say who has to act. "The operator must invoke this" is a real narrowing and
-belongs in **Needs:**; it is usually the difference between a MEDIUM and a LOW,
-and occasionally between a finding and a note.
+**Why it narrows:** if no in-tree code calls the method, only an embedding
+application does, on its user's action. A hostile daemon can widen the window
+once the call runs, but cannot start it. Put "the operator must invoke this"
+under **Needs:**. It often lowers the rating by one tier.
 
-MEASURED: a race was proposed in `WalletImpl::scanTransactions`,
-which calls `scan_tx` outside the refresh lock so that `detach_blockchain` can
-erase `m_transfers` while the refresh thread holds a reference into it. The
-mechanism holds. The reach does not: `grep -rn scanTransactions src tests
-utils` on master returns four lines and every one is a declaration or the
-definition -- the definition in `src/wallet/api/wallet.cpp`, the override in
-`src/wallet/api/wallet.h`, and the pure virtual with its doc comment in
-`src/wallet/api/wallet2_api.h`. No caller exists.
+**Settled:**
 
-Likewise `wallet2::write_watch_only_wallet` was proposed as writing multisig
-state into the watch-only file. Its only in-tree caller,
-`simple_wallet::save_watch_only`, refuses a wallet whose
-`get_multisig_status().multisig_is_active` is set; `wallet_rpc_server` and
-`src/wallet/api` do not call it (`git grep -n write_watch_only_wallet src/`).
+- `WalletImpl::scanTransactions` calls `scan_tx` without `m_refreshMutex2`, so
+  it can race the API's refresh thread over `m_transfers`. The mechanism is
+  real. No in-tree code calls the method:
+  `grep -rn scanTransactions src tests utils` finds only its declarations and
+  definition.
+- `wallet2::write_watch_only_wallet` does not refuse a multisig wallet itself.
+  Its one caller in `src`, `simple_wallet::save_watch_only`, does.
 
-Two limits, and both matter:
+**Limits:**
 
-- **`wallet2_api.h` is a PUBLIC header.** External wallets do call these
-  methods, so this refutes attacker-reachability, never "the code is fine". A
-  crash an operator can trigger in the GUI is still worth telling a maintainer
-  about, under `## Needs human review` or as a LOW.
-- **This one goes stale the moment somebody adds a caller**, which is exactly
-  the kind of thing a pull request does. Re-run the grep on the head you are
-  reviewing. Do not cite this entry as though it were a standing fact; a
-  refutation that has quietly expired is how a real finding gets suppressed.
+- `wallet2_api.h` is a public header, and GUI and mobile wallets call these
+  methods. This entry refutes attacker reach, never "the code is fine".
+- It expires when somebody adds a caller, which is what a pull request does.
+  Run the grep again on the head.
 
 ## The lying daemon's chain view does not survive the resync
 
-A remote node can feed a wallet a false chain, and findings that rest on the
-wallet then holding wrong heights, wrong indices or wrong outputs have to say
-what happens next. What happens next is usually `wallet2::detach_blockchain`
-(`src/wallet/wallet2.cpp`), reached from `wallet2::handle_reorg` when the
-wallet resyncs against an honest daemon. From the fork height upward
-it erases the transfers, their key images and public keys, the payments, the
-confirmed transactions and the background-sync records, and crops
-`m_blockchain`; for transfers it keeps, it resets spent/frozen status
-(`set_unspent`, `thaw`) where `m_spent_height` is at or above the fork and
-pops `m_uses` entries from it. The detach needs a block hash that differs at a
-height the wallet holds: a false tail above an honest node's top survives
-refresh until the honest chain reaches that height (`flows.md` §3, "Refresh
-ends when the node stops advancing"). The false view is not corrected in place; it is
-deleted.
+**Claim:** a hostile daemon leaves the wallet with wrong heights, indices or
+outputs.
 
-So a corruption that lives only in state at or above the fork height is
-transient, and the finding needs to say what damage is done before the detach
-lands -- a spent key image, a leaked address, funds moved. "The wallet believes
-something wrong for a while" is not by itself an impact.
+**Why it usually fails:** once the wallet refreshes from an honest daemon, the
+first block hash that differs makes `process_parsed_blocks` call
+`handle_reorg` and `detach_blockchain` (`wallet2.cpp`). From that height up,
+it deletes transfers with their key images and public keys, payments,
+confirmed transactions, background-sync records and block hashes. On the
+transfers it keeps, it undoes spends recorded at or above that height. "The
+wallet believes something wrong for a while" is not an impact by itself.
 
-MEASURED: pending multisig rescan state is applied by transfer index,
-so a reorg during the rescan was proposed as writing a composite key image
-built from another output. The wrong indices only arise from a lying daemon's
-chain view, and the resync erases it (`m_transfers.erase` in
-`detach_blockchain`).
+**Still real when:**
 
-The index is not entirely unchecked. `wallet2::update_multisig_rescan_info`
-calls `get_multisig_composite_key_image(n, new_info)` before changing the
-transfer, and `multisig::generate_multisig_composite_key_image`
-(`src/multisig/multisig.cpp`) returns false when the distinct component count
-(`used.size()`) differs from `combinations_count(N-M+1, N)`; the wallet
-wrapper turns that into a `wallet_internal_error`. For M < N that catches a
-different output at the index, because local components shared with
-importers stop deduplicating. For N-of-N no component is shared, the count
-still matches, and a wrong-output key image is installed unchecked -- that
-case still rests on the resync above. And a throw inside
-`process_new_transaction` (call sites guarded by
-`m_multisig_rescan_info.front().size() >= m_transfers.size()`) leaves
-`m_multisig_rescan_info` installed, because it is cleared only at the end of
-`wallet2::refresh`.
+- The damage happens before the resync: a key image published, a txid
+  revealed, funds sent, a file written.
+- No held block hash differs. The daemon served altered transaction bodies
+  under a genuine block id (`flows.md` §3), or its false tail is higher than
+  the honest chain.
+- The state did not come from block refresh. `scan_tx` records transfers
+  without recording a block hash for them, so argue its state separately.
+- The state lies below the height where the hashes first differ.
+- The reorg is deeper than `m_max_reorg_depth`. Then `process_parsed_blocks`
+  throws `reorg_depth_error`, and the false view stays until the user raises
+  the limit.
+- The detach throws. `handle_reorg` refuses a height below
+  `m_blockchain.offset()` ("Daemon claims reorg below last checkpoint").
+  `detach_blockchain` throws on a key image or public key it cannot find. A
+  state you can drive into one of these throws is a finding about the detach.
 
-Three limits:
-
-- **Only at or above the fork height.** State the daemon influenced below the
-  point the wallet detaches to is untouched, and so is anything already written
-  outside `wallet2`'s own containers -- a key image published to the network,
-  a file on disk, a txid revealed to the node.
-- **It needs the wallet to actually resync against an honest daemon.** A wallet
-  that keeps talking to the hostile node never reorgs and never detaches. If
-  the finding's damage lands while still connected, this refutation does not
-  touch it.
-- **`detach_blockchain` is not guaranteed to complete.** It throws
-  `wallet_internal_error` on a key image or public key it cannot find
-  ("key image not found", "public key not found"), and `handle_reorg` throws before
-  calling it at all when the reorg height is below `m_blockchain.offset()`
-  and the wallet holds hashes past the offset (message "Daemon claims reorg below last checkpoint"; the offset is where
-  the wallet trimmed its hash chain, via `m_blockchain.trim` in
-  `fast_refresh` at a compiled-in checkpoint, `trim_hashchain` or
-  `import_blockchain`).
-  A state you can drive into one of those throws is a finding about the detach
-  itself, not something the detach refutes.
+**Settled:** pending multisig rescan state is applied by transfer index, so a
+reorg could pair it with another output. `update_multisig_rescan_info` checks
+only the number of key-image components. For M < N that catches a wrong
+output: signers share keys, and their copies of a component no longer match.
+For N-of-N no key is shared, so the check passes and only the resync above
+removes the wrong key image. `m_multisig_rescan_info` is cleared at the end of
+a successful `refresh`, so it outlives a throw.
 
 ## Every key-image import with `check_spent` needs a trusted daemon
 
-`wallet2::import_key_images` passes raw daemon `res.status` through
-`THROW_ON_RPC_RESPONSE_ERROR_GENERIC` rather than `get_rpc_status`, which
-looks like untrusted daemon text reaching the user. It is not reachable from
-an untrusted daemon: the RPCs run only when `check_spent` is set, and every
-entry point either refuses to run unless the daemon is trusted or clears
-`check_spent` when it is not:
+**Claim:** `wallet2::import_key_images` shows an untrusted daemon's text to
+the user, or trusts its spent flags. It uses
+`THROW_ON_RPC_RESPONSE_ERROR_GENERIC` with the raw `res.status`, not
+`get_rpc_status`.
 
-- `simple_wallet::import_key_images` in `src/simplewallet/simplewallet.cpp`
-  (`if (!m_wallet->is_trusted_daemon())`);
-- `on_import_key_images` in `src/wallet/wallet_rpc_server.cpp`
-  (`if (!m_wallet->is_trusted_daemon())`);
-- `WalletImpl::importKeyImages` in `src/wallet/api/wallet.cpp`
-  (`if (!trustedDaemon())`);
-- `wallet2::cold_key_image_sync` in `src/wallet/wallet2.cpp`, reached from
-  simplewallet and `wallet_api`, which runs with any daemon but passes
-  `is_trusted_daemon()` as `check_spent`;
-- `WalletImpl::createWatchOnly` in `src/wallet/api/wallet.cpp`, which passes
-  `check_spent = false`.
+**Why it fails:** those RPCs run only when `check_spent` is set, and no entry
+point sets it for an untrusted daemon:
 
-`check_spent` defaults to `true` in the declaration in `src/wallet/wallet2.h`,
-so a new caller that omits it is the case to look for. And `get_rpc_status`
-(`src/rpc/core_rpc_server_commands_defs.h`) returns a trusted daemon's status
-unchanged, so routing those sites through it changes nothing. Re-check these
-entry points on the head you are reviewing (`grep -rn 'import_key_images'
-src/simplewallet src/wallet`); a new one that sets `check_spent` without a
-trusted daemon reopens this.
+- `simple_wallet::import_key_images`, `on_import_key_images` in wallet RPC and
+  `WalletImpl::importKeyImages` refuse an untrusted daemon.
+- `wallet2::cold_key_image_sync` passes `is_trusted_daemon()` as
+  `check_spent`.
+- `WalletImpl::createWatchOnly` passes `false`.
+- The overloads that take bare key images or a `signed_tx_set` make no RPC.
+
+Moving those sites to `get_rpc_status` changes nothing, because it returns a
+trusted daemon's status unchanged.
+
+**Still real when** a new caller omits the argument, because `check_spent`
+defaults to `true`. List callers with
+`grep -rn 'import_key_images' src/simplewallet src/wallet`.
 
 ## A watch-only or hardware wallet never starts multisig
 
-Watch-only and Trezor wallets hold a null spend key, and Ledger hands the
-wallet an all-zero view key (`device_ledger::get_secret_keys`). Trezor's is
-null only while the keys are decrypted and outside `WITH_TREZOR_DEBUGGING`
-builds; every current caller is unattended or unlocks first.
-`wallet2::get_uninitialized_multisig_account` passes both keys to
-`multisig::get_multisig_blinded_secret_key` (`src/multisig/multisig.cpp`),
-which throws on `crypto::null_skey`, so multisig setup fails for all three
-before any key-exchange message exists, whatever guards the front ends
-(simplewallet, wallet RPC, `src/wallet/api/`) apply. A new path to a multisig
-account that skips that function, or an attended caller that does not unlock
-the keys, reopens this.
+**Claim:** a front end lets a watch-only, Trezor or Ledger wallet begin
+multisig setup.
+
+**Why it fails:** `wallet2::get_uninitialized_multisig_account` passes both
+account keys to `multisig::get_multisig_blinded_secret_key`, which throws on
+`crypto::null_skey`. Watch-only and Trezor wallets hold a null spend key.
+Ledger gives the wallet an all-zero view key
+(`device_ledger::get_secret_keys`). Setup fails before any key-exchange
+message exists, whatever the front end checks.
+
+**Still real when:**
+
+- A new path builds a `multisig_account` without that function.
+- A Trezor wallet's keys are encrypted in memory at the call, because the null
+  key is then not null. Today wallet RPC and the wallet API are unattended and
+  keep keys in the clear, and simplewallet refuses hardware wallets.
+- The build sets `WITH_TREZOR_DEBUGGING`.
 
 ## An address string cannot carry an identity or torsioned key
 
-`get_account_address_from_str` (`src/cryptonote_basic/cryptonote_basic_impl.cpp`)
-calls `check_address`, which rejects a spend or view key that is the identity
-or outside the prime-order subgroup. Every path that parses an address string
-inherits this: transfer destinations, `core_rpc_server::on_start_mining`. A
-finding that needs such a key as a destination must name a path that builds
-`account_public_address` without the parser.
+**Claim:** a crafted address makes the wallet or the miner use a small-order
+or identity key.
 
-For multisig, `m_multisig_pubkey` is `rct::identity()` from the
-`multisig_account` constructor until the last main key-exchange round
-(`multisig_account_kex_impl.cpp`), so the parser refuses an address taken
-before then. It does not cover the post-kex verification round:
-the aggregate key is already set but `multisig_is_ready()` is false. Only the
-`is_ready` checks in wallet RPC, `wallet_api` and simplewallet keep that
-address from being shown; `wallet2` itself does not.
+**Why it fails:** `get_account_address_from_str` (`cryptonote_basic_impl.cpp`)
+calls `check_address`, which rejects a spend or view key that is the identity
+or outside the prime-order subgroup. Everything that parses an address string
+inherits this, including transfer destinations and
+`core_rpc_server::on_start_mining`.
+
+**Still real when** an `account_public_address` arrives without the parser:
+from a transaction set file, a wallet cache, a hardware device or a co-signer.
+
+**An unfinished multisig address.** Until the last main key-exchange round,
+`m_multisig_pubkey` is the identity, so the parser refuses the address. In the
+verification round after it, the address is valid but `multisig_is_ready()` is
+false. `wallet2::get_subaddress_as_str` returns an empty string then.
+`account_base::get_public_address_str` and
+`wallet2::get_integrated_address_as_str` do not check, so each front-end
+caller must test `is_ready` first. A new caller that does not is a finding.
 
 ## A TLS key the daemon failed to store is not served
 
-`core_rpc_server::init` returns `!bool(error)` after
-`epee::net_utils::store_ssl_keys`, and the `t_rpc` constructor
-(`src/daemon/rpc.h`) throws when `init` fails, so the daemon stops before
-serving a key it could not store. `store_ssl_keys`
-(`contrib/epee/src/net_ssl.cpp`) creates the `.key` with mode `0600` through
-`file_io_utils::detail::save_fd_to_file`, which refuses a symlink or
-non-regular target, so a later `permissions` failure does not leave the key
-world-readable. Two limits: the Windows branch ignores the mode, and a failure
-after both `.key` and `.crt` exist leaves a pair the next start loads.
+**Claim:** the daemon keeps running with a generated RPC key that it could not
+save, or leaves it world-readable.
+
+**Why it fails:** `core_rpc_server::init` returns false when `store_ssl_keys`
+fails, and the `t_rpc` constructor (`src/daemon/rpc.h`) then throws.
+`store_ssl_keys` (`contrib/epee/src/net_ssl.cpp`) creates the `.key` with mode
+`0600` and refuses a symlink or a non-regular file.
+
+**Limits:**
+
+- Windows ignores the mode.
+- A failure after both `.key` and `.crt` exist leaves a pair that the next
+  start loads.
+- A restricted server and wallet RPC never store the key they generate, so
+  their certificate changes at each start.
 
 ## A hidden service shows its own zone who it is
 
-With `--anonymous-inbound` set, two disclosures to peers in that zone are by
-design. `handle_timed_sync` (`src/p2p/net_node.inl`) adds the node's
-hidden-service address to its reply on an outbound connection in that zone
-(`outgoing_to_same_zone`), as `docs/ANONYMITY_NETWORKS.md` documents. And
-`handle_handshake` sends real `CORE_SYNC_DATA` to every peer that dials the
-hidden service: `get_out_connections` (`levin_notify.cpp`) would never pick a
-peer that reported a stale height. That data can link the hidden service to
-the same node on clearnet. The docs do not say so, but the height filter
-forces it, so a candidate that only restates the link is not new. A candidate
-is new if it sends the address to another zone, or puts real sync data back on
-an outbound Tor or I2P connection (`is_anonymous_outbound`).
+**Claim:** the node reveals its onion or I2P address, or its chain state, to
+peers.
+
+**Why it fails:** with `--anonymous-inbound`, or `--i2p-sam` with inbound left
+on (the default), two disclosures inside that zone are by design:
+
+- `handle_timed_sync` (`src/p2p/net_node.inl`) adds the node's hidden-service
+  address to its reply on an outbound connection in that zone. The connection
+  itself does not carry the address.
+- `handle_handshake` sends real `CORE_SYNC_DATA` to every peer that dials the
+  hidden service. A dialing peer relays only to peers at or near its own
+  height (`get_out_connections` in `levin_notify.cpp`), so a hidden height
+  would stop relay. This can link the hidden service to the same node on
+  clearnet. `docs/ANONYMITY_NETWORKS.md` does not mention it.
+
+**Still real when** the address goes to another zone, or real sync data goes
+out on an outbound Tor or I2P connection (`is_anonymous_outbound`).
 
 ---
 
-None of this means "do not report". It means the report must name the guard you
-checked and explain why it does not hold. A finding that survives an honest
-attempt at each applicable refutation above is worth a security engineer's
-time. One that has not been through this is not.
+None of this means "do not report". A finding that names the guard and shows
+why it does not hold is worth a maintainer's time.

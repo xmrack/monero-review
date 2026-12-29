@@ -2,263 +2,164 @@
 
 > Nothing in this resource is intended to express any opinions for any audit firms. Please review their source documents for their own words. Summaries here may not fully cover the nuances of their opinions and observations.
 
-What the proofs assume, what each audit found and where the code stands, and
-which apparent bugs the record already answers. `subsystems-fcmp-carrot.md`
-maps the integration. Each code claim carries the tag of the tree it was
-checked in.
+What the proofs assume of the code, what each audit found and where the code
+stands, and which apparent bugs the record already answers (§4). What is live,
+staged or branch-only is in `subsystems-fcmp-carrot.md`, "On master".
 
-| tag | tree | commit |
-|---|---|---|
-| **(master)** | `monero-project/monero` master | `ef78ff3d` (2026-11-13) |
-| **(branch)** | `seraphis-migration/monero` `fcmp++-stage` | `f25388d` (2026-10-21) |
-| **(oxide)** | `monero-oxide` `fcmp++` | `31c26d96e` (2026-08-18), the revision the branch pins in `src/fcmp_pp/fcmp_pp_rust/Cargo.toml` |
+Checked against master `3a81cc80b` (2026-12-28). Branch claims name
+`01a30a80a` (2026-12-12). Each code claim carries the tag of its tree:
 
-(oxide) paths are relative to the monero-oxide root. Master pins monero-oxide
-`77788c36` (2026-09-22), not `31c26d96e`. Master has the leaf pipeline, the
-DB tree code behind `ENABLE_FCMP_INTEGRATION` (default off), proof
-verification (`fcmp_pp::verify`, `rct::batchVerifyFcmpPpProofs`) with test
-callers only, and a `txout_to_carrot_v1` stub that consensus rejects;
-`src/carrot_core`, `src/carrot_impl`, `RCTTypeFcmpPlusPlus`, the fork gates
-and the consensus call sites are branch-only.
+- **(master)** and **(branch)** are those two commits.
+- **(oxide)** is monero-oxide `31c26d96e`, which the branch pins. Master pins
+  `77788c36`. Every (oxide) claim holds there too: the two differ only in
+  zeroization in `crypto/helioselene`. Paths are relative to the monero-oxide
+  root, which a review checkout holds under `rust-deps/`.
 
-**Naming.** "Cypher Stack 2024" is the FCMP++ security proof. "Cypher Stack GBP
-2024" is the Generalized Bulletproofs proof. "Carrot spec" is jeffro256's text
-of 2026-09-21 unless stated.
+**Names.** "FCMP++ spec" is Parker's paper. "Cypher Stack 2024" is the FCMP++
+security proof; "Cypher Stack GBP 2024" is the Generalized Bulletproofs (GBP)
+proof. "Carrot spec" is jeffro256's text of 2026-09-21, which the branch
+implements. A later revision changed it (`subsystems-fcmp-carrot.md` §4).
+"Carrot audit" is Cypher Stack's first review of that spec, "follow-up" its
+second, and "`carrot_core` audit" its review of the C++.
 
-**Severities.** Each finding carries its source's rating. Sources without
-ratings (the Cypher Stack proofs, Function Analysis, Carrot follow-up and
-`carrot_core` audit, the Veridise divisor notes) say "no rating".
-
-**The code wins.** When a PR disagrees with this file, check the invariant,
-not the location.
+**Severities** are each source's own. Where a table shows none, the source
+gave none.
 
 ---
 
-## 1. What each proof guarantees, and what it assumes
+## 1. What each proof assumes of the code
 
 ### 1.1 The composed statement
 
-Per input, FCMP++ proves one statement (Cypher Stack 2024, §4, "main
-relation"): there is `(O, I, C)` in the output set `S`, with `O = xG + yT`,
-`L = x·I` and `C~ = C + r_c·G`. The spec (Parker 2025, §3) splits it in two.
+Per input, FCMP++ proves that some leaf `(O, I, C)` exists with `O = xG + yT`,
+`L = x·I` and `C~ = C + r_c·G` (Cypher Stack 2024, §4). The membership proof
+shows that `(O~, I~, C~, R)` re-randomizes a leaf and needs no spend key. The
+SA/L proof shows knowledge of `x, y` for `O~` and ties `L` to them. The
+informal properties hold only if the code keeps these duties:
 
-- **Membership** shows that `(O~, I~, C~, R)` re-randomizes some leaf:
-  `O~ = O + r_o·T`, `I~ = I + r_i·U`, `R = r_i·V + r_j·T`, `C~ = C + r_c·G`.
-  It needs no spend key.
-- **Spend authorization and linkability (SA/L)** shows knowledge of `x, y` for
-  `O~`, and that `L = x·I~ − (x·r_i)·U`, which leaves `L = x·I`.
+| Property | Obligation on the code |
+|---|---|
+| Membership | the verifier takes the root and the layer count from its own DB |
+| Unspent | the verifier rejects any repeated `L` |
+| Authorized | the challenge hashes the whole statement and the message |
+| Balance | the C++ balance check still runs over `C~` |
+| Range | output range proofs stay, because membership does not open `C` |
 
-Cypher Stack (2024, §7) proved the composition perfectly complete, CWEE and
-SHVZK. The informal properties follow if the protocol keeps these duties:
+Two more assumptions sit outside the proof code:
 
-| Property | Comes from | Obligation on the code |
-|---|---|---|
-| Membership | extracted `(O, I, C) ∈ S` | the verifier uses the right root and layer count |
-| Unspent | `x ↦ L` is deterministic | the verifier rejects any repeated `L` |
-| Authorized | strong Fiat-Shamir binds the transaction | the challenge hashes the statement and the message |
-| Balance | `C~` commits to the same value as `C` | the C++ balance check still runs |
-| Range | BP+ range proofs on outputs | range proofs stay, since membership does not open `C` |
+- **`L ≠ 0` stays a verifier check.** If every challenge-multiplied element
+  were zero, nothing would bind the message. Cypher Stack (2024, §8.1) says
+  Monero's check "should be retained".
+  `core::check_tx_inputs_keyimages_domain` (master, branch) rejects the
+  identity and torsion. `SpendAuthAndLinkability::verify` (oxide) does not
+  test `L` for identity, so the C++ check is the only one.
+- **`G, H, T, U, V`, the GBP generators and the hash-init points have no known
+  relation.** Nothing enforces this in code. A diff that changes one must show
+  its derivation: `monero-oxide/ringct/fcmp++/generators/src/lib.rs` (oxide)
+  and `src/crypto/generators.cpp` (master, branch).
 
-**The proofs assume:**
-
-- Discrete log is hard and `G, H, T, U, V` have no known relation. Veridise
-  (2025) adds the GBP generators and the hash-init points `B_curve`, and notes
-  that nothing enforces this in code; it rests on public scrutiny of the
-  selection. In (oxide) they come from hash-to-curve in
-  `monero-oxide/ringct/fcmp++/generators/src/lib.rs` (`FCMP_PLUS_PLUS_U`,
-  `FCMP_PLUS_PLUS_V`, `HELIOS_HASH_INIT`, `SELENE_HASH_INIT`), and `T` from
-  `crypto::get_T` in `src/crypto/generators.cpp` (master, branch).
-- Strong Fiat-Shamir: every statement and transcript element goes into the
-  challenge (Cypher Stack 2024, §3, §8.1).
-- **`L ≠ 0` stays a verifier check.** If every challenge-multiplied element were
-  zero, the prover would never query the hash on the message. Cypher Stack
-  (2024, §8.1) says Monero's check "should be retained". It lives in
-  `core::check_tx_inputs_keyimages_domain` (master, branch), which also
-  rejects key images outside the prime-order subgroup.
-  `SpendAuthAndLinkability::verify` (oxide) does not test `L` for identity, so
-  the C++ check is the only one.
-- The range proofs open `C` uniquely. Cypher Stack (2024, §4) drops that
-  opening from the relation for this reason.
-
-**Not established by any proof in this corpus:**
+**No proof establishes these.** A report that only points out the gap is not a
+code finding. A PR that relies on one needs its own argument:
 
 - Simulation extractability of the composed protocol. Cypher Stack (2024,
-  §6.3, §7) proves it for SA/L, not for membership.
-- Non-slanderability for `O = xG + yT`: the denial of service in which an
-  adversary's valid proof reuses an honest `L`. Prior proofs (Omniring,
-  Cremers–Loss–Wagner) cover `y = 0`; Cypher Stack (2024, §8.2) calls the
-  transfer "difficult to definitely claim".
-- Forward secrecy against a discrete-log solver. The spec's argument (Parker
-  2025, §5.5) covers SA/L; Cypher Stack (2024, §8.3) notes it also needs a
-  membership proof that admits reconstruction for any output.
-- Independence of commitment masks. The last re-randomized mask is chosen to
-  balance, so the others fix it (Cypher Stack 2024, §4). An observation.
+  §6.3, §7) proves it for SA/L only.
+- Non-slanderability for `O = xG + yT`: an adversary's valid proof that reuses
+  an honest `L`. Prior proofs cover `y = 0`, and Cypher Stack (2024, §8.2)
+  calls the transfer "difficult to definitely claim".
+- Forward secrecy against a discrete-log solver for the whole transaction. The
+  FCMP++ spec (§5.5) argues it for SA/L (Cypher Stack 2024, §8.3).
 
 ### 1.2 SA/L
 
-SA/L joins the BP+ weighted inner-product argument (one round, `y = 1`) to a
-generalized Schnorr proof through a shared nonce, `α = r_x`. Cypher Stack
-(2024, Theorem 2) proves this non-standard conjunction CWEE, SHVZK and
-simulation extractable (quasi-unique responses). It also corrects the technical
-note: witnesses lie in `F`, not `Z`, and `A` uses `r_i`, not `y`.
-
-(oxide) `SpendAuthAndLinkability` in `monero-oxide/ringct/fcmp++/src/sal/mod.rs`.
-Its `challenge` hashes the signable transaction hash, the input tuple, `L`, `P`,
-`A`, `B`, `R_O`, `R_P` and `R_L`.
+(oxide) `SpendAuthAndLinkability` in
+`monero-oxide/ringct/fcmp++/src/sal/mod.rs`. Its `challenge` hashes the
+signable transaction hash, the input tuple, `L`, `P`, `A`, `B`, `R_O`, `R_P`
+and `R_L`. Removing any of them breaks the strong Fiat-Shamir assumption.
+Removing `C~` also leaves the pseudo-outs unsigned, because no other signed
+hash covers them.
 
 ### 1.3 Membership circuit
 
-Two Generalized Bulletproofs run over the Selene/Helios cycle (Parker 2025, §4).
+The circuit alternates over Selene and Helios. The last step, `root_blind_pok`
+in `Fcmp` (oxide), proves that the blinded root and the claimed root differ
+only by the blind generator. What it leaves to the code around it:
 
-- The first layer opens `O~`, `I~`, `C~` to on-curve points plus discrete logs
-  over their blinding generators, checks `R`, and checks with
-  `TupleMemberOfList` that the leaf tuple is in the chunk.
-- Each further layer opens the branch commitment and checks with
-  `MemberOfList` that its x-coordinate is in the parent chunk.
-- The last layer proves knowledge of the discrete log of
-  `(blinded root − claimed root)` over the blind generator: `root_blind_pok`
-  in `Fcmp` (oxide).
-- The verifier checks that the root is on chain and the layer count matches
-  (Parker 2025, §4.6).
-
-The spec argues informally, not by reduction, that Wagner's algorithm does not
-apply to `TupleMemberOfList` (Parker 2025, §4.4.1).
-
-Veridise (2025) checked every non-interactive gadget for determinism with
-Picus (Equality, Inverse, Inequality, MemberOfList, OnCurve,
-IncompleteAddition with and without on-curve assumptions, list lengths 1–8 over
-both fields). It proved `TupleMemberOfList` knowledge sound with error `T/q`.
-Its tests found no blind reuse, and showed every prover-chosen value changes
-the challenge. It assumed no side-channel attacker.
-
-**The circuit does not give:**
-
-- Replay protection. Verifiers must use `R`, which SA/L ties to `L` and `I~`
-  (Veridise 2025, trust model; the review covered membership only).
-- Constraints on unused chunk entries. The spec says none are needed
-  (Parker 2025, §4.6). See §4.
-- Prover privacy on its own. The prover needs a cryptographic RNG and fresh,
-  unique blinds (Veridise 2025).
+- **The root and the layer count are the verifier's.** The circuit does not
+  know which root is on chain (FCMP++ spec §4.6).
+- **`R` must reach SA/L.** It ties the membership proof to `L` and `I~`.
+  Membership alone gives no replay protection (Veridise 2025, trust model).
+- **Blinds are fresh and unique** per branch and input. Privacy rests on that
+  (Veridise 2025).
+- **Unused chunk entries are unconstrained**, and none need to be (FCMP++ spec
+  §4.6; see §4 below).
 
 ### 1.4 Generalized Bulletproofs
 
-Kamp (2023) sets out the notation: an R1CS extended with pre-committed vector
-terms, reduced to one inner product. Cypher Stack GBP (2024, §4) found the
-original design does not admit a CWEE proof: the extractor yields openings
-`C_k = c_L·G_bold + c_R·H_bold + c'·H` and the verifier cannot force `c_R = 0`.
-It therefore proved the wider relation, with the scalar-commitment matrix `W_V`
-of full rank. Circuit constraints see only `c_L`.
+**The proven relation is wider than the name suggests.** A vector commitment
+opens as `c_L·G_bold + c_R·H_bold + c'·H`, and the verifier cannot force
+`c_R = 0` (Cypher Stack GBP 2024, §4). Circuit constraints see only `c_L`. The
+shipped prover uses only `G_bold`; the statement proved to the verifier still
+allows `H_bold` (`audits/generalized-bulletproofs/README.md`, oxide).
 
-- `audits/generalized-bulletproofs/README.md` (oxide): Brandon Goodell later
-  found a protocol flaw; a drafted fix followed, which zkSecurity reviewed with
-  the implementation (zkSecurity 2026). zkSecurity also gives an improved
-  protocol with a tighter relation, not implemented.
-- Simulation extractability is proven for standard Bulletproofs only. For GBP
-  it is "highly likely … though a formal proof has not been written"
-  (zkSecurity 2026, divisor notes, §3).
-- The zkSecurity GBP Lean formalization (2026) proves completeness, perfect
-  HVZK and special soundness for the abstract, interactive protocol (no
-  Fiat-Shamir, no concrete curve). The oxide README says those proofs are "not
-  claimed to directly correspond to the version implemented here".
-- Goodell's review (no rating) finds the proofs correct, asks for research into
-  the tightness loss of the forking-lemma extraction and for explicit bounds,
-  and notes GBP is not quantum-secure. It calls none of these a deployment
-  blocker.
+The proof also needs a full-rank `W_V`, so each external scalar commitment
+needs its own constraint. Two more limits for anyone who cites a proof:
+
+- The deployed protocol includes a later fix by Goodell. `Security Proofs.pdf`
+  and `Updated Security Proofs.pdf` in `audits/generalized-bulletproofs/`
+  (oxide) predate it.
+- zkSecurity's Lean proofs cover an abstract, interactive protocol. The oxide
+  README says they are "not claimed to directly correspond to the version
+  implemented here".
 
 ### 1.5 The divisor discrete-log gadget
 
-The gadget proves `P = Σ s_i·(2^i·G)` with a committed divisor witness. The
-verifier evaluates its logarithmic derivative at three collinear challenge
-points derived from the transcript (Parker 2025, §4.4.2; Eagen 2022). The spec
-presumes an independent challenge series per interactive gadget (§4.4).
+The gadget proves `P = Σ s_i·(2^i·G)` with a committed divisor witness.
 
-The proof lineage: Eagen (2022) gave a Schwartz–Zippel sketch. Bassa
-(Veridise 2024, sums of points) noted that sampling rational lines leaves that
-step without a fixed domain, and proved soundness over `E×E` with error about
-`18N/q`. Bassa (Veridise 2025, soundness) proved `13kq`-special soundness and
-confirmed the gadget instantiates his Protocol II.
+- **Coefficients are mod q, not bits.** The FCMP++ spec (§4.4.2) leaves `s_i`
+  unconstrained on purpose. It needs only that `Σ 2^i·s_i mod q` cannot be
+  changed. A consumer that reads the coefficients as integers, for range or
+  balance, is unsound.
+- **The divisor must be non-zero**, or the check is vacuous. The circuit fixes
+  the x-coefficient to 1 and never reads it from the proof. The prover scales
+  the divisor to match (`Poly::normalize_x_coefficient` in
+  `crypto/divisors/src/poly.rs`, oxide).
+- **Some blinds have no usable divisor, and the caller must check.**
+  `audits/divisors/README.md` (oxide) says sampled masks "MUST be followed by
+  checking they have a divisor associated". Nothing in monero-oxide resamples.
+  `normalize_x_coefficient` calls `invert().unwrap()`, and
+  `ScalarMulAndDivisor::new` in `crypto/fcmps/src/prover/blinds.rs` calls it
+  unguarded. The prover panics in that case, with negligible probability.
+- **The verifier recomputes `α` and `β`** from challenge points bound in the
+  transcript. They are part of the relation (zkSecurity 2026).
+- **Each gadget needs its own challenge series** (FCMP++ spec §4.4).
 
-- **Coefficients are mod q, not bits.** The spec leaves `s_i` unconstrained on
-  purpose and requires only that `s' = Σ 2^i·s_i mod q` cannot be malleated.
-  zkSecurity (2026) splits the relation: `R^dlog` (knowledge sound, mod-q
-  coefficients) and `R^dlog-honest` (completeness). FCMP++ needs `R^dlog`.
-  Veridise (2024, log-derivatives §6) showed that a consumer reading the
-  coefficients as integers, for range or balance, would be unsound.
-- **The divisor must be non-zero.** The deployed admissible set fixes the
-  x-coefficient to 1: (oxide) `Poly::normalize_x_coefficient` in
-  `crypto/divisors/src/poly.rs`, called from `crypto/fcmps/src/prover/blinds.rs`.
-  zkSecurity (2026, Observation 3) shows `D ≡ 0` would make the check vacuous.
-  Some divisors cannot be normalized; `audits/divisors/README.md` (oxide) says
-  sampled masks "MUST be followed by checking they have a divisor associated".
-- **The verifier recomputes out-of-circuit values.** `α_i` and `β_j` define
-  part of the relation and must be bound into the transcript (zkSecurity 2026,
-  Observation 5). In the deployed design both derive from bound challenge
-  points.
-- **The `−P ∈ {B_i}` case.** zkSecurity (2026, Observation 2) notes Bassa's
-  extractor does not appear to have included it, and shows a witness is then
-  trivially computable, so the protocol needs no change.
-- **The concrete error.** Knowledge error about `96(d+k)/q`, with straight-line
-  extraction (zkSecurity 2026). zkSecurity notes that `13kq`-special soundness
-  alone does not give a polynomial-time extractor after Fiat-Shamir.
-
-The zkSecurity Lean formalization of Eagen's argument (2026) proves
-straight-line soundness for the interactive protocol. It has no Fiat-Shamir and
-no zero-knowledge; it states the relation over bounded integers rather than a
-scalar field; its verifier omits the paper's residue-sum check (sound, but its
-completeness theorem covers only that verifier); and it constructs honest
-messages only for binary witnesses. No formal artifact covers the deployed
-non-interactive gadget.
-
-SLVer Bullet (Cypher Stack 2026) applies divisor techniques to straight-line
-verification of Schnorr and Bulletproofs, with soundness error
-`n/(2|K|(|K|−1))`. Veridise annotated its July 2025 draft (a `2y` factor in
-denominators, rationality of sampled points, the Schwartz–Zippel application;
-the Log Derivative notes check the `2y` term numerically). FCMP++ does not use
-SLVer Bullet.
+No machine-checked proof covers the deployed non-interactive gadget.
 
 ### 1.6 Curve trees
 
-A curve tree is a Merkle tree of Pedersen hashes over a curve cycle
-(Campanelli, Hall-Andersen, Kamp 2022). Node binding follows from discrete log.
-FCMP++ hashes with Pedersen hashes, not an arithmetization-oriented hash such as
-Poseidon (Parker 2025, §4.1). Hashing only x-coordinates needs a defence
-against `±P`:
+Hashing only x-coordinates would let `−H~` stand in for `H~`. Two choices
+prevent that, and both sides must keep them:
 
-- The paper restricts nodes to "permissible" points (§6.1).
-- FCMP++ instead hashes `B_curve + H~`, so `−H~` cannot stand in for `H~`
-  (Parker 2025, §4.7). (oxide) `crypto/fcmps/src/lib.rs` adds
-  `curve_1_hash_init` / `curve_2_hash_init` on both sides. (branch) the C++
-  tree uses `helios_hash_init_point` and `selene_hash_init_point`.
-- Padding uses `Z = 0` (Parker 2025, §6.1.3), safe only because 0 is not a
-  valid x on Helios or Selene and no prime-order Wei25519 leaf has x = 0. Leaves
-  must be torsion-free and non-identity.
+- **The hash starts from `B_curve`** (FCMP++ spec §4.7). (oxide)
+  `crypto/fcmps/src/lib.rs` adds `curve_1_hash_init` and `curve_2_hash_init`
+  in the prover and the verifier. The C++ tree uses `helios_hash_init_point`
+  and `selene_hash_init_point`.
+- **Padding is `Z = 0`** (FCMP++ spec §6.1.3). That is safe only because no
+  point on Helios or Selene has x = 0, and no prime-order Wei25519 leaf has
+  either. So leaves must be torsion-free and not the identity.
 
 ### 1.7 Helios and Selene
 
-Prime-order short-Weierstrass curves forming a cycle that towers Ed25519, which
-cannot join a cycle because of its cofactor (Parker 2025, §4.2).
-
-- Veridise (2025, curve assessment, no formal ratings) found low twist
-  security in the nominated pair (107 and 99 bits; "a rather serious security
-  risk") and a rigidity gap: smaller discriminants were skipped through a
-  search-script bug. It recommended repeating the search with explicit criteria.
-- `audits/helioselene/README.md` (oxide): the curves were replaced by a pair
-  with a secure twist. Decoding (oxide, `crypto/helioselene/src/point.rs`
-  `from_bytes`) recovers `y` from `x` and rejects an off-curve `x`.
-- Prime-order Weierstrass curves have no efficient complete formulas, so the
-  identity, doubling and adding an inverse need explicit handling (Veridise
-  2025).
-
-Formal verification (2026, 64-bit limbs only). Veridise Dafny verifies field
-routines; its five point targets (`add`, `double`, `mul`, `from_bytes`,
-`to_bytes`) are marked not verified. Least Authority's Aeneas/Lean work (tool:
-Ho & Protzenko 2022) proves the field is `ZMod p` and both group laws and
-ladders correct on on-curve inputs. Its `invert` proof covers a hardened `step`
-that replaces the top-limb OR with a carry chain, because the original could
-not be proved; a 4-million-input search found no failing input. (oxide)
-`invert.rs` still uses the OR, which Veridise's hand-translated Lean proof of
-six field operations models. None covers point decoding, constant time or
-zeroization, and Aeneas trusts its own translation.
+- **Twist security depends on decoding.** Veridise (2025) called the first
+  nominated pair's twist "a rather serious security risk", and the deployed
+  pair replaced it. `from_bytes` in `crypto/helioselene/src/point.rs` (oxide)
+  rejects an off-curve x.
+- **The formulas are not complete.** The identity, doubling and adding an
+  inverse need explicit handling (Veridise 2025).
+- **Formal verification does not cover everything.** Veridise's Dafny work
+  marks the five point routines, `from_bytes` and `to_bytes` among them, as
+  not verified. It verifies a Dafny translation at an older commit, not the
+  Rust as written.
 
 ---
 
@@ -266,473 +167,316 @@ zeroization, and Aeneas trusts its own translation.
 
 ### 2.1 Ed25519-to-leaf pipeline
 
-Sources: Trail of Bits (2026, draft and final; phases 1a/1b, excluding the
-proof system, tree and divisors) and the Cypher Stack Function Analysis (2026,
-no ratings, fuzzed under sanitizers). Both found the reviewed functions fit for
-deployment. Trail of Bits confirmed that torsion clearing
-stops torsioned spendable outputs aliasing to one leaf, and that under the
-team's spendability rules no spendable output becomes unspendable. It notes it
-did not confirm that every validation path enforces those rules, and
-recommended edge-case and sanitizer tests and an enumeration of historical
-receive-detection implementations.
+Sources: Trail of Bits (2026), which excluded the proof system, the tree and
+the divisors, and the Cypher Stack Function Analysis (2026). Trail of Bits did
+not confirm that every validation path enforces the team's spendability rules.
+That question stays with the reviewer.
 
 | Finding | Rating | Code now |
 |---|---|---|
-| TOB-MAGIC-FCMP-1: `point_to_wei_x_y` inverts zero for `(0, −1)`, yet the result is correct | Informational, Resolved | `fe_batch_invert` returns `-1` when the running product is zero; `ed_derivatives_to_wei_x_y` propagates it (master, branch) |
-| TOB-MAGIC-FCMP-2: `ge_double_scalarmult_base_vartime_p3` and `ge_double_scalarmult_precomp_vartime2_p3` leave `r3` unset when both scalars are zero | Informational, Resolved | (master) both call `ge_p3_0(r3)` first. **(branch) neither does** |
+| TOB-MAGIC-FCMP-1: `point_to_wei_x_y` inverts zero for `(0, −1)` | Informational, Resolved | `fe_batch_invert` returns `-1` on a zero product; `ed_derivatives_to_wei_x_y` propagates it (master, branch) |
+| TOB-MAGIC-FCMP-2: `ge_double_scalarmult_base_vartime_p3` and `ge_double_scalarmult_precomp_vartime2_p3` leave `r3` unset when both scalars are zero | Informational, Resolved | (master) both call `ge_p3_0(r3)` first. **(branch) neither does**, so porting branch code can undo the fix |
 | TOB-MAGIC-FCMP-3: `fe_equals` might not be constant time | Informational, Resolved | `crypto_verify_32` (master, branch) |
-| TOB-MAGIC-FCMP-4: `fe_c` is the negated IETF root | Informational, Resolved | `fe_c` in `src/crypto/crypto-ops-data.c` is `0x70d9…81e7` (master, branch); monero-oxide changed with it |
+| TOB-MAGIC-FCMP-4: `fe_c` is the negated IETF root | Informational, Resolved | `0x70d9…81e7` in `src/crypto/crypto-ops-data.c` (master, branch); `to_xy` in `crypto/divisors/src/lib.rs` (oxide) uses the same sign, and both must change together |
 | TOB-MAGIC-FCMP-5: `sc_check` left-shifts negative values | Informational, Resolved | `signed_lshift` (master, branch) |
-| TOB-MAGIC-FCMP-6: the `SeleneScalar` FFI relies on layout | Informational, **Partially Resolved** | `static_assert_size_eq!` in `src/fcmp_pp/fcmp_pp_rust/src/lib.rs`, `static_assert(sizeof(SeleneScalar) == 32)` in `src/fcmp_pp/fcmp_pp_types.h` (master, branch); layout still depends on the `crypto-bigint` `c-repr` patch in `Cargo.toml` |
+| TOB-MAGIC-FCMP-6: the `SeleneScalar` FFI relies on layout | Informational, **Partially Resolved** | size and alignment asserts in `lib.rs`, `fcmp++.h` and `fcmp_pp_types.h`; layout still depends on the `crypto-bigint` patch |
 
-Function Analysis observations (no ratings):
+Function Analysis observations that still shape a review:
 
-- `edwardsYZ_to_x25519` turned the identity into `u = 0`, a 2-torsion point;
-  `edwards_bytes_to_x25519_vartime` did no curve check. Now (master, branch)
-  the former returns `-1` when `Z − Y = 0`, and the bytes path decodes with
-  `ge_frombytes_vartime`.
-- `fe_batch_invert`: a zero input poisoned the batch (now returns `-1`); `n` is
-  now `unsigned int`. **The out/in overlap check is still an `assert`**,
-  compiled out in release builds (master, branch).
-- `fe_frombytes_vartime` masks bit 255, so two encodings decode alike.
-  Unchanged. `fe_reduce_vartime` had no dedicated fuzz harness.
-- Torsion helpers renamed with `_vartime` (branch): `mul8_is_identity_vartime`,
-  `clear_torsion_vartime`, `get_valid_torsion_cleared_point_vartime`.
-- `EC_INV_EIGHT` was typed as a point. (branch) `fcmp_pp_crypto.h` retypes it
-  as `ec_scalar`; `crypto.h` keeps the point-typed one. (master)
-  `ge_clear_torsion_vartime` uses `sc_inv_eight`.
-- The identity check after torsion clearing looked redundant behind
-  `mul8_is_identity`. **That pre-check is gone on master and the branch.**
-  `get_valid_torsion_cleared_point_vartime` (master `src/crypto/crypto.cpp`,
-  branch `src/fcmp_pp/fcmp_pp_crypto.cpp`) now rejects small-order points only
-  through `torsion_cleared_out == EC_I`. (branch) `outputs_to_leaves` can
-  instead use `get_valid_torsion_cleared_point_fast_vartime`, which keeps it.
-- `unbiased_hash_to_ec` had no domain tag; clearing the cofactor before the sum
-  is equivalent to RFC 9380's order. (master, branch) It now uses
-  `blake2b_monero`, which sets the "Monero" personalization.
-- `output_to_tuple` / `output_tuple_to_pre_leaf_tuple` decompress legacy `O`
-  and `C` twice. Performance only.
-
-**Tree maintenance** (j-berman 2026, integration design doc). Block `n` adds
-every output whose last locked block is `n+9`, so the tree runs ahead of the
-chain. Timestamp unlocks map to a block through `get_last_locked_block_index`
-(master: `get_last_locked_block_index_for_tree`), a new consensus rule for
-FCMP++ spends. `BlockchainDB::trim_block` reverts one
-block at a time from stored tree edges. Outputs off Ed25519, or identity after
-clearing, are skipped. Proof length is fixed by `(inputs, n_tree_layers)`
-(`fcmp_pp::fcmp_pp_proof_len`, master and branch).
+- **`fe_batch_invert` checks overlap only with an `assert`** (master, branch).
+  The assert compares the two pointers for equality, so it misses a partial
+  overlap even in debug builds. Aliasing corrupts the output silently.
+- **`fe_frombytes_vartime` masks bit 255** (master, branch). Two encodings
+  decode alike, so it is not a canonicality check.
+- **`edwardsYZ_to_x25519` returns `-1` when `Z = Y`** (master, branch). The
+  caller must check it. Earlier code turned the identity into a 2-torsion
+  point.
+- **`EC_INV_EIGHT` exists twice on the branch**: as `ec_point` in `crypto.h`
+  and as `ec_scalar` in `fcmp_pp_crypto.h`. Master has neither.
+- **The identity check after torsion clearing is not redundant.** The Function
+  Analysis (§6.4.2) saw an earlier version with a `mul8_is_identity` check
+  before it and called the later one redundant. That pre-check is gone.
 
 **A PR here is risky if it:**
 
-- deletes the `EC_I` comparison in `get_valid_torsion_cleared_point_vartime` as
-  "redundant". It is the only rejection of small-order points;
-- feeds `fe_batch_invert` attacker-chosen data while ignoring its return value,
-  or lets `out` and `in` overlap;
-- derives `I` from the torsion-cleared `O`. `I` must come from the original
-  key, because clearing maps distinct keys to one point (Function Analysis
-  §10.2; `output_to_tuple`, master and branch);
+- deletes the `EC_I` comparison in `get_valid_torsion_cleared_point_vartime`.
+  It is the only rejection of small-order points;
+- passes chosen data to `fe_batch_invert` and ignores its return value;
+- derives `I` from the torsion-cleared `O`. Clearing maps distinct keys to one
+  point, so `I` must come from the original key (Function Analysis §10.2);
 - changes which outputs `outputs_to_leaves` skips. A wider skip strands
-  spendable funds; a narrower one admits `x = 0` or torsioned leaves;
-- makes grow and trim asymmetric, or changes the last-locked-block mapping,
-  which changes every later root;
-- moves `fe_c`, `fe_a_inv_3` or the Weierstrass formulas without a known-answer
-  test. Trail of Bits found the `fe_c` sign by comparing with the IETF draft;
-- adds a caller of `ge_double_scalarmult_*_p3` with possibly-zero scalars on a
-  tree without `ge_p3_0(r3)` (the branch at `f25388d`).
+  spendable funds. A narrower one admits `x = 0` or torsioned leaves;
+- makes grow and trim asymmetric, or changes the last-locked-block mapping.
+  Either changes every later root;
+- moves `fe_c`, `fe_a_inv_3` or the Weierstrass formulas without a
+  known-answer test;
+- calls a `ge_double_scalarmult_*_p3` function with scalars that can both be
+  zero, on a tree without `ge_p3_0(r3)`.
 
 ### 2.2 Key image generator and transparent commitments
 
-- **Hash-to-point.** Trail of Bits (2026) confirmed the generator is Elligator 2
-  and the unbiased variant is "hash-twice-and-add". The Function Analysis (§9)
-  gave an informal unbiasedness proof, not formally verified. With the
-  "Monero" personalization, `unbiased_hash_to_ec` matches the Carrot spec's
-  `H_p^2` (§3.3.2).
-- **`zeroCommitVartime` and `H_TABLE`** were found correct (Function Analysis
-  §3). Fuzz seeds included `2^32`, the boundary of an earlier `1UL` bug (master,
-  branch, `src/ringct/rctOps.cpp`).
+- `unbiased_hash_to_ec` is Elligator 2 applied twice and added, with the
+  "Monero" Blake2b personalization (master, branch). It matches `H_p^2` in the
+  Carrot spec (§3.3.2).
+- `zeroCommitVartime` was found correct (Function Analysis §3.3). Its test
+  boundary is `2^32`, where an earlier version shifted `1UL`.
 
 **A PR here is risky if it:**
 
 - changes the preimage or personalization of `unbiased_hash_to_ec`. Every
-  Carrot key image changes, and so does `T`: the 2026 spec corrected `T` to the
-  personalized value `src/crypto/generators.cpp` already uses;
+  Carrot key image changes, and so does `T`, which is `dc42e1d3…` in the
+  Carrot spec and in `src/crypto/generators.cpp`;
 - uses `blake2b_monero` for a second hash-to-curve without its own domain tag
-  (Function Analysis §9.3.3, cross-protocol collisions).
+  (Function Analysis §9.3.3);
+- shifts a plain `1` or `1UL` by an amount bit.
 
 ### 2.3 FCMP circuit (oxide `crypto/fcmps`)
 
-Veridise (2025) found nothing rated Low or above. Both findings were fixed and
-confirmed.
-
-- V-FCMP-VUL-001, Warning: duplicated logic (the two challenge points in
-  `discrete_log_challenge`, the repeated `to_xy().unwrap()` in `FcmpParams::new`).
-- V-FCMP-VUL-002, Info: the `divisor_challenge_eval` comment, the
-  `OutputBlinds::new` docs, leftover `dbg!`.
-
-Veridise recommended automated tape serialization because indexing is manual;
-the developers kept the existing read/write tape.
+Veridise (2025) reported one Warning and one Info, both about code clarity and
+both fixed. It called the manual tape indexing error-prone.
 
 **A PR here is risky if it:**
 
-- adds a prover-chosen value that is not in a vector commitment hashed before
-  its challenge;
-- reorders tape reads or writes (manual indexing, which Veridise called
-  error-prone);
-- reuses a blind across branches or inputs (Veridise's privacy test);
-- changes `Fcmp::proof_size` or `ipa_rows`. Their doc comment says they may
-  panic on overflow and return a wrong value for zero inputs or layers; the
-  branch caps `FCMP_PLUS_PLUS_MAX_INPUTS` and `FCMP_PLUS_PLUS_MAX_LAYERS` must
-  keep both away from those values (FFI: `subsystems-fcmp-carrot.md` §3).
+- adds a prover-chosen value that no vector commitment binds before its
+  challenge;
+- reorders tape reads or writes;
+- reuses a blind across branches or inputs;
+- lets `Fcmp::proof_size` or `ipa_rows` see zero or oversized inputs or
+  layers. They may panic on overflow and return a wrong value for zero. The
+  C++ caps must run first (`subsystems-fcmp-carrot.md`, "On master" and §3).
 
 ### 2.4 Generalized Bulletproofs (oxide `crypto/generalized-bulletproofs`)
 
-zkSecurity (2026) found no High or Medium issues and gave a fresh
-knowledge-soundness proof. Status comes from the commit that incorporated the
-audit, `31c26d96e` itself.
+zkSecurity (2026) found nothing above Low.
 
 | # | Finding | Rating | Status at (oxide) |
 |---|---|---|---|
-| 00 | `LinComb::add` concatenates rather than coalescing, so it can grow exponentially | Low | behaviour documented |
-| 01 | Pippenger `multiexp` makes secret-dependent memory accesses in the prover | Low | commit message: resolved in the dependency |
-| 02 | `PedersenVectorCommitment::commit` reallocates without zeroizing | Low | deferred (best effort); `vec![(self.mask, h)]` unchanged |
-| 03 | a rank-deficient `W_V` binds only an aggregate, not individual openings | Low | `ArithmeticCircuitStatement::new` now requires a constraint per Pedersen commitment, stricter than full rank |
+| 00 | `LinComb::add` concatenates instead of coalescing, so it can grow exponentially | Low | documented only |
+| 01 | Pippenger `multiexp` makes secret-dependent memory accesses in the prover | Low | the commit message says resolved in the dependency |
+| 02 | `PedersenVectorCommitment::commit` reallocates without zeroizing | Low | deferred; code unchanged |
+| 03 | a rank-deficient `W_V` binds only an aggregate, not each opening | Low | `ArithmeticCircuitStatement::new` requires a constraint per Pedersen commitment |
 | 04 | `Generators::new` checks `g` only in `debug_assert!` | Informational | `assert!` |
 | 05 | `IpStatement::prove` accepts generator vectors of the wrong length | Informational | `IpWitness::new` and `IpStatement::new` require power-of-two lengths |
 | 06 | the padded tail of a vector commitment is unconstrained unless the caller constrains it | Informational | documented on `ArithmeticCircuitStatement::new` |
 
+The #03 check is stricter than full rank, so it rejects some valid statements.
+That is intended.
+
 **A PR here is risky if it:**
 
-- builds a GBP statement from external scalar commitments without one
-  constraint each, or relaxes that check;
+- relaxes the #03 check, or builds a statement that needs it relaxed;
 - treats a vector commitment as "exactly these `n` values". The `G_bold` tail
-  and every `H_bold` coordinate are free unless constrained (#06; Cypher Stack
-  GBP 2024, §4);
-- forces `c_R = 0` in the verifier as a "fix". That is a different relation,
-  which the existing proof does not address (§4).
+  and every `H_bold` coordinate are free unless constrained;
+- forces `c_R = 0` in the verifier as a "fix". That is another relation, which
+  the existing proof does not address.
 
-### 2.5 Divisors
+### 2.5 Divisors (oxide `crypto/divisors`, `crypto/fcmps/ec-gadgets`)
 
-| Source | Finding | Rating | Status |
-|---|---|---|---|
-| Veridise gadget note (2024) | sign errors in the `λ` terms of the spec's `DiscreteLog` | no rating | spec corrected later; Veridise soundness paper (2025) lists three remaining typos |
-| Veridise gadget note (2024) | `s_i` not constrained to bits, while the analysis assumed positive coefficients | no rating ("merits additional caution") | resolved at relation level by working mod q (§1.5) |
-| Veridise gadget note (2024) | Fiat-Shamir should bind context (curve, generators) | no rating | — |
-| Cypher Stack Further Review (2025) | no stated protocol type or soundness definition; calculus at higher multiplicities; an "implication problem" (one proof covers a family of statements); developer "watermarking" (divisor witnesses are not unique); only asymptotic error bounds | no ratings; conditional recommendation against deployment pending more research | Veridise's response (2025) answered each point with explicit bounds. zkSecurity (2026) formalized the two relations and proved simulation extractability of the composition for standard Bulletproofs |
-| Cypher Stack Further Review (2025) | Parker's Rust divisor implementation | — | "not problematic" |
-| zkSecurity notes (2026) | Observations 2, 3, 5 (§1.5) | no rating | proof-level; no protocol change |
-| zkSecurity, via the oxide README | x-coefficient normalization is incomplete; malleated congruent discrete logs may have usable divisors | no rating | the inner-product alternative was declined "due to how late in the process it was suggested"; upstream calls the gap negligible, "only possibly preventing certain rerandomizations from use (never certain outputs)" |
+Reviewers disagreed about this gadget. Cypher Stack's Further Review (2025)
+asked for more research before deployment: no stated soundness definition,
+only asymptotic bounds, and one proof that covers a family of statements.
+Veridise (2025) answered with explicit bounds. zkSecurity (2026) then
+formalized the relation. The oxide README adds that Cypher Stack later
+believed its own SLVer Bullet equations equivalent to Veridise's. Do not
+report the 2025 points again without a new argument.
 
-(oxide) `ec-divisors`, which builds the witness, is prover-only and unaudited
-(`audits/divisors/README.md`). `Poly::normalize_x_coefficient` calls
-`invert().unwrap()` with no fallback.
+`ec-divisors`, which builds the witness, is prover-only and unaudited. A bug
+there costs the prover a proof or privacy, not soundness.
 
 **A PR here is risky if it:**
 
-- reuses the gadget where coefficients act as integers (range, balance);
-- lets the verifier read `α`, `β` or any challenge-derived hint from the proof
-  instead of recomputing it;
-- changes how challenge points are sampled, derived or assigned to gadgets. The
-  bounds assume the sampling the proofs analyse and an independent series per
-  gadget (Parker 2025, §4.4);
-- adds a path where a non-normalizable blind panics the prover instead of
-  resampling.
+- uses the gadget where coefficients act as integers (range, balance);
+- lets the verifier read `α`, `β` or another challenge-derived hint from the
+  proof;
+- changes how challenge points are sampled, derived or assigned to gadgets;
+- lets the proof carry the x-coefficient that the circuit fixes to 1. A zero
+  divisor then passes the check.
 
 ### 2.6 Helios/Selene (oxide `crypto/helioselene`)
 
 | Source | Finding | Rating | Status at (oxide) |
 |---|---|---|---|
-| Least Authority (2026), Issue A | `from_bytes` decoded zero bytes to `{x:0, y:1, z:1}`, not the identity, which reached FCMP verifier equations through `read_G` | **High** | Resolved. "Fix `helioselene`'s `from_bytes` and `to_bytes` functions" is in `31c26d96e`; `from_bytes` now selects `Point::identity()` and rejects negative identity |
-| Least Authority (2026), Issue B | zeroization leaves copies, because the types are `Copy` | Undetermined | Partially Resolved; caller responsible |
-| Least Authority (2026), Suggestion 1 | thin tests; no 32-bit CI; no release-assembly constant-time checks | Informational | Unresolved |
-| Veridise Dafny (2026) and Lean (2026) | the partial-width divstep schedule in `invert` returned a non-inverse while reporting success, e.g. for `3·2^66` | no rating | fixed: "Fix `HelioseleneField::invert`" is in `31c26d96e`; regression test `invert_3_66` in `crypto/helioselene/src/field/verified/invert.rs` |
-| Veridise curve assessment (2025) | low twist security; rigidity gap; tight search criteria | no formal rating | curves replaced (§1.7) |
+| Least Authority (2026), Issue A | `from_bytes` decoded zero bytes to `{x:0, y:1, z:1}`, not the identity, which reached verifier equations through `read_G` | **High** | Resolved: `from_bytes` selects the identity for x = 0 and rejects a negative identity |
+| Least Authority (2026), Issue B | zeroization leaves copies, because the types are `Copy` | Undetermined | Partially Resolved. The README at `77788c36` says it will not treat a lack of inherent zeroization as a security issue, and that pin has more `zeroize` calls |
+| Veridise Dafny (2026) | the partial-width loop in `invert` returned a non-inverse while reporting success, e.g. for `3·2^66` | none | fixed; test `invert_3_66` in `src/field/verified/invert.rs` |
 
 **A PR here is risky if it:**
 
-- changes `from_bytes`, `to_bytes` or `read_G`, especially around the identity,
-  `-0` or the sign bit;
-- changes `invert`, `red256`, `red512` or `sqrt` without the full-width schedule
-  and Least Authority's edge tests;
-- cites the Lean or Dafny proofs for decoding, 32-bit builds, constant time, or
-  for `invert` exactly as shipped (only Veridise's Lean models the shipped
-  `step`; §1.7);
-- bumps the pinned `rev` in `src/fcmp_pp/fcmp_pp_rust/Cargo.toml` (branch) to a
-  revision without either fix.
+- changes `from_bytes`, `to_bytes` or `read_G` around the identity, `-0` or
+  the sign bit;
+- narrows a loop in `invert` to fewer limbs, or drops `invert_3_66`;
+- cites the formal proofs for decoding, 32-bit builds or constant time;
+- moves the pinned `rev` to a commit without either fix.
 
 ---
 
 ## 3. Carrot
 
-### 3.1 Key hierarchy and tiers
+Function names are (branch) unless tagged. The key tiers and the scan order
+are in `subsystems-fcmp-carrot.md` §4.
 
-The spec (§5) defines the new hierarchy: `s_m` derives `k_ps` and `s_vb`;
-`s_vb` derives `s_gp`, `k_v` and `s_ga`; `k_gi = ScalarDerive(s_gp ‖ k_ps·T)`;
-`K_s = k_gi·G + k_ps·T`; `K_v = k_v·K_s`. (branch)
-`make_carrot_generateimage_key` in `src/carrot_core/account_secrets.cpp` binds
-the partial spend pubkey. The dependency diagram (Cypher Stack 2025) shows the
-older `k_gi`.
+### 3.1 Key hierarchy
 
-| Tier | Holds | Must not be able to |
-|---|---|---|
-| Generate-Address | `s_ga` | see anything on chain |
-| View-Received | `k_v` | see internal enotes or spends |
-| View-All | `s_vb` | spend |
-| Master | `s_m` | — |
-
-Cypher Stack (2024) found every stated property holds under standard
-assumptions and made eight non-mandatory recommendations. Open ones: how `s_m`
-is sampled and how long it is (rec. 8; the spec still fixes neither), stating
-security parameters, and analysing clamping (left as future work). It also
-suggested a two-generator formulation of output indistinguishability (spec
-§9.4.1 models `K_o = r_1·G`). Legacy wallets keep `k_v = ScalarDeriveLegacy(k_s)`.
+`k_gi` binds the partial spend key: `k_gi = ScalarDerive(s_gp ‖ k_ps·T)`
+(`make_carrot_generateimage_key`). Older diagrams show it without `k_ps·T`.
 
 **A PR here is risky if it** gives a tier a secret from above it, or derives a
-secret from anything other than the spec's parent. Internal forward secrecy
-rests on `s_vb` staying out of the lower tiers (Cypher Stack 2024, §3.3.2).
+secret from another parent than the spec's (§5). Internal forward secrecy
+rests on `s_vb` staying out of the lower tiers (Carrot audit, §3.3.2).
 
-### 3.2 Enotes, input context, burning bug
+### 3.2 Input context and burning bug
 
-- `input_context` is `"R" ‖ first key image`, or `"C" ‖ height` for coinbase.
-  It feeds `s_sr^ctx` and every component. Uniqueness comes from consensus
-  (spec §7.2).
-- Burning-bug resistance (one `K_o` cannot pass the scan under two input
-  contexts) reduces to collision resistance and the binding of `C_a` (Cypher
-  Stack 2024, §3.1.4). (branch) `make_carrot_input_context` and
-  `make_carrot_input_context_coinbase` in `src/carrot_core/enote_utils.cpp`.
-- Adding `a ‖ K_s^j` to `k_a` has no security effect (follow-up §2.2). (branch)
-  `make_carrot_amount_blinding_factor` matches.
+The scan binds one `K_o` to one input context. That rests on collision
+resistance and on `C_a` (Carrot audit, §3.1.4). Uniqueness of the context
+comes from consensus: the first key image, or the coinbase height
+(`make_carrot_input_context`, `make_carrot_input_context_coinbase`).
 
 ### 3.3 Janus protection
 
-The scan recovers `K_s^j'` and requires one of two checks (spec §8.1):
+The scan of an external enote must pass one of two checks:
 
 - **normal**: re-derive `d_e'` from the anchor, input context, `K_s^j'`,
-  `K_v^j'` and `pid'`, and compare `D_e'` with `D_e`, once with the decrypted
-  payment ID and once with the null one;
-- **special**: compare the anchor with
-  `anchor_sp = SecretDerive(D_e ‖ input_context ‖ K_o ‖ k_v)[:16]`.
+  `K_v^j'` and payment ID, then compare `D_e'` with `D_e`. It runs once with
+  the decrypted payment ID and once with the null one
+  (`verify_carrot_normal_janus_protection`);
+- **special**: compare the anchor with a hash of `D_e`, the input context and
+  `K_o`, keyed by `k_v` (`make_carrot_janus_anchor_special`). The revised spec
+  withdraws this one.
 
-Coinbase uses only the normal check. Internal enotes need none, since
+Coinbase uses only the normal check. Internal enotes need none, because
 `s_sr = s_vb` proves self-origin.
 
-- **`d_e` binds `K_v^j` again.** The follow-up (§2.3) accepted removing it but
-  called hash-input removal "risk-prone" and noted the Enote Scan Binding proof
-  no longer held as written. The 2026 spec restored it. (branch)
-  `make_carrot_enote_ephemeral_privkey` hashes `K^j_s, K^j_v`;
-  `verify_carrot_normal_janus_protection` recomputes it.
-- **`anchor_sp` dropped `K_s`**, reviewed as having no effect (follow-up §2.4).
-  (branch) `make_carrot_janus_anchor_special` hashes `D_e, input_context, K_o`
-  under the key `k_v`.
-- **An informal concern stays open.** The anchor check has the shape
-  `SecretDerive(x) ⊕ SecretDerive(y) = anchor_enc`, a structure open to
-  generalized-birthday attacks in other settings; Cypher Stack (2024, §3.1.5)
-  says "this argument needs better formalizing" and shows no attack.
-- (branch) Tests: `tests/unit_tests/carrot_core.cpp` (`janus_protection_*`).
+- **`d_e` binds `K_v^j`.** The follow-up (§2.3) accepted a text without it but
+  called hash-input removal "risk-prone". The spec put it back, and
+  `make_carrot_enote_ephemeral_privkey` has it.
+- Dropping `K_s` from the special anchor (§2.4) and adding `a ‖ K_s^j` to
+  `k_a` (§2.2) were reviewed as having no security effect.
 
 **A PR here is risky if it:**
 
 - adds a scan path (external, coinbase, sender-side or batched) that returns
-  success without the normal or special check;
-- drops a field from any Carrot transcript; both removals in the follow-up
-  needed their own argument;
-- treats `D_e' == D_e` as optional when the payment ID is null.
+  success without a Janus check;
+- drops a field from any Carrot transcript. Each removal needs its own
+  argument;
+- skips the `D_e'` comparison when the payment ID is null.
 
 ### 3.4 View tags
 
-Three bytes of `SecretDerive(s_sr ‖ input_context ‖ K_o)`, for speed only. The
-follow-up (§3.1) withdrew the v1.0 audit's two security uses of `vt`. **A PR is
-risky if** a view-tag match stands in for, or skips, the commitment or Janus
-check.
+The follow-up (§3.1) withdrew the two security uses that the first audit gave
+the view tag. It is a speed filter. **A PR is risky if** a view-tag match
+stands in for the commitment or Janus check.
 
 ### 3.5 Subgroup and cofactor checks
 
 X25519 here is **unclamped** (spec §3.3.1), so small-subgroup defence must be
-explicit. The follow-up (§0.1) asks for an order-ℓ check on `D_e` and "all
-pertinent public values", and stresses testing membership in order ℓ, not
-"not order 8", because orders `2ℓ`, `4ℓ` and `8ℓ` exist.
+explicit. The follow-up (§0.1) asks for an order-ℓ test on `D_e` and "all
+pertinent public values". Orders `2ℓ`, `4ℓ` and `8ℓ` exist, so "not order 8"
+is not enough.
 
-| Check | Required by | Where (branch) | Status |
-|---|---|---|---|
-| `D_e` in order ℓ before scanning | follow-up §0.1 | none; `try_make_carrot_shared_key_receiver` computes `k_v·D_e` unchecked | **not implemented** |
-| `K_o` in the prime-order subgroup | follow-up §0.1; `carrot_core` audit §4.6 | sender: `get_output_enote_proposals`, `get_coinbase_output_enotes` (`output_set_finalization.cpp`). Consensus: `rct::verPointsForTorsion` (from `ver_non_input_consensus` and `Blockchain::validate_miner_transaction`) rejects torsion and identity for Carrot `K_o` and `C_a` | present |
-| `K_s^j'` in the prime-order subgroup (step 18) | spec §8.1 | omitted; `carrot_core` audit §5.2 calls it redundant given a torsion-free `K_o` | omitted, argued redundant |
-| key images in the prime-order subgroup | spec §4.2 | `core::check_tx_inputs_keyimages_domain` | present |
+| Check | Required by | Where (branch) |
+|---|---|---|
+| `D_e` in order ℓ before scanning | follow-up §0.1 | **not implemented**; `try_make_carrot_shared_key_receiver` computes `k_v·D_e` unchecked |
+| `K_o` in the prime-order subgroup | follow-up §0.1; `carrot_core` audit §4.6 | sender: `get_output_enote_proposals`, `get_coinbase_output_enotes`. Consensus: `rct::verPointsForTorsion`, for `K_o` and `C_a` |
+| `K_s^j'` in the prime-order subgroup | spec §8.1, step 18 | omitted; the `carrot_core` audit (§5.2) calls it redundant given a torsion-free `K_o` |
+| Key images in the prime-order subgroup | spec §4.2 | `core::check_tx_inputs_keyimages_domain` |
 
-**About `D_e`.** The follow-up argues an order-8 `D_e` gives `s_sr = O` about
-12.5% of the time, that the normal check then fails, and that the step-34
-special check passes "by construction". On the branch the special anchor is
-keyed by `k_v`, which the sender lacks; the sources do not settle how that
-interacts with the step-34 argument. Treat the explicit check as requested
-defence in depth that the branch omits. **A PR that removes or weakens either
-Janus check loses the protection that check would back up.** The follow-up also
-asks the spec to stop presenting `anchor_sp` as small-subgroup protection
-(§2.1, §0.2); spec §7.3.5 still does.
+**About `D_e`.** The follow-up argues that an order-8 `D_e` gives `s_sr = O`
+about 12.5% of the time. The view tag and the commitment then match, because
+the sender can compute both. The normal check fails. The follow-up says the
+special check passes "by construction", but the branch keys that anchor with
+`k_v`, which the sender lacks. So the Janus check is what stops the enote, and
+the order-ℓ test is requested defence in depth. Its absence on the branch is
+known. **Weakening either Janus check is a finding.**
 
 **A PR here is risky if it:**
 
-- adds clamping or a clamping X25519 in place of `mx25519`; every shared secret
-  for existing `k_v` changes (spec §3.3.1);
+- adds clamping, or a clamping X25519 in place of `mx25519`. Every shared
+  secret changes;
 - replaces an order-ℓ test with "not small order";
 - lets a Carrot output into the tree without `verPointsForTorsion`;
-  `output_to_tuple` skips torsion clearing when `output_checked_for_torsion`
-  returns true;
-- relies on step 18's redundancy while accepting `K_o` from a source consensus
-  did not check;
-- consumes a new externally supplied point in ECDH or scanning without an
-  order-ℓ check.
+- omits the `K_s^j'` test while taking `K_o` from a source that consensus did
+  not check;
+- uses a new externally supplied point in ECDH without an order-ℓ check.
 
-### 3.6 `carrot_core` audit observations
+### 3.6 Where the C++ and the spec text differ on purpose
 
-Cypher Stack (2026), no ratings, no remediation status. It found the specified
-properties present and every `config.h` separator matching the spec byte for
-byte.
+From the `carrot_core` audit (Cypher Stack 2026). A second implementation must
+copy the C++, or it finds no enotes.
 
-- §5.1: Blake2b keyed mode where the spec writes concatenation; equivalence not
-  proven. (branch) `hash_base` in `src/carrot_core/hash_functions.cpp` sets the
-  "Monero" personalization, with the key as the first block.
-- §5.2: step 18 omitted, as above.
-- §5.3: C++ uses dedicated coinbase separators over `a ‖ K_s^j`; `carrot-rs`
-  uses the standard ones with `C_a = G + aH`. The 2026 spec (§7.4.1) defines
-  "Carrot coinbase extension G/T" over `s_sr^ctx ‖ a ‖ K_s^j`, and (branch)
-  `src/carrot_core/config.h` matches. Other implementations must match, or
-  coinbase scanning diverges.
-- §5.4: the `derive_bytes_3` comment said two bytes; (branch) it now says three.
-
-### 3.7 Background and successor designs
-
-None of these is deployed code; they explain Carrot's choices and constrain
-later changes.
-
-- **Seraphis** (koe 2023; koe and jeffro256 2024) separates membership from
-  ownership proofs, with a three-tier view hierarchy and Jamtis addressing.
-  FCMP++ reaches full-set membership without its new linking tags and the
-  migration they force (Parker 2025, §1). Both papers are drafts without full
-  security proofs.
-- **Post-quantum.** Carrot gives address-conditional and internal forward
-  secrecy only (spec §9.3); no source here gives post-quantum soundness.
-  tevador's Jamtis PQ draft (2026) adds CSIDH-1024 address encryption
-  (rationale: research-lab #151) and is designed to stay on-chain
-  indistinguishable from Carrot. Jamtis-RCT is marked obsolete. Monero-PSK
-  (draft) replaces scanning with pre-shared keys. Parker's PQ sketch (2024)
-  outlines a STARK-based fallback. All are drafts.
-
-**A PR is risky if it** changes Carrot's enote layout or distributions in a way
-that would make Carrot outputs distinguishable from a planned successor's, or
-claims post-quantum protection beyond spec §9.3.
+- §5.1: Blake2b in keyed mode where the spec writes concatenation. `hash_base`
+  sets the "Monero" personalization and puts the secret in the key block. The
+  audit notes that equivalence is not proven.
+- §5.3: coinbase uses separate separators, "Carrot coinbase extension G/T",
+  over `s_sr^ctx ‖ a ‖ K_s^j`. The spec (§7.4.1) now says the same. The audit
+  found `carrot-rs` using the standard ones.
+- §5.2: the `K_s^j'` subgroup test is omitted (§3.5).
 
 ---
 
 ## 4. Looks like a bug, is not
 
-Candidate findings that the audits and the construction already answer. Check a
-new report against them before rating it. In most, the mechanism is real and
-the security impact is not.
+Candidate findings that the audits and the construction already answer. In
+most, the mechanism is real and the security impact is not.
 
-**Torsion in range-proof commitments.** zkao reported this against
-monero-oxide (June 2026, High). The verifiers transcript `C·INV_EIGHT` and then
-multiply by 8, so a proof for `C₀` verifies against `C₀ + T`. zkao's own impact
-section states no end-to-end Monero exploit was shown and that consensus
-compatibility may constrain any fix. The construction explains why:
-
-- torsion carries no `H` coefficient, so the in-range claim stays true;
-- balance is on `H` coefficients;
-- double-spend protection is the key image's job, and key images are
-  subgroup-checked;
-- `monerod` accepts the same proofs, so rejecting them would split the chain.
-
-zkao's July 2026 follow-up (High) extends the mechanism to the Borromean
-verifier through challenge parity. It states that inflation is not established
-and that its rating applies to integrations needing exact-point semantics.
-
-**Limit under FCMP++:** this concerns range-proof semantics only. For Carrot
-outputs, torsion-freeness of `K_o` and `C_a` matters: `output_to_tuple` does not
-clear their torsion, and the tree needs prime-order leaves. Consensus enforces
-it through `verPointsForTorsion` (branch). Relaxing that check is a real bug.
+**Torsion in range-proof commitments.** `audits-crypto.md` §1.3 has the
+argument and zkao's reports. The verifier accepts `C + T` for a proof of `C`,
+and no inflation follows. **Limit under FCMP++:** the tree needs prime-order
+leaves, and `output_to_tuple` does not clear torsion for Carrot outputs. On
+the branch, consensus enforces it with `verPointsForTorsion`. Relaxing that
+check is a real bug.
 
 **Vector commitments that open over `H_bold`.** zkao (August 2026) rated this
 Medium, soundness.
 
-- The wider opening is the proven relation (Cypher Stack GBP 2024, §4), and
-  zkSecurity #06 (Informational) covers the same behaviour.
-- zkao's report itself finds no membership forgery: the root-blind proof and the
+- The wider opening is the proven relation (§1.4). zkSecurity #06 covers the
+  same behaviour as Informational.
+- zkao's report finds no membership forgery. The root-blind proof and the
   cross-curve links bind whole points, so using the slack needs a discrete-log
   relation.
-- Unused chunk entries need no constraint (Parker 2025, §4.6).
+- Unused chunk entries need no constraint (FCMP++ spec §4.6).
 
-The integration hazard is the circuit-reachable `G_bold` tail of a
-non-power-of-two vector (#06). Forcing `c_R = 0` would invalidate the proof
-(§2.4); a narrower relation needs zkSecurity's improved protocol and its proof.
-
-Shorter answers:
+The real hazard is a new circuit that reads the `G_bold` tail of a vector
+shorter than a power of two.
 
 | Looks like | Why it is not | Source |
 |---|---|---|
-| unconstrained `s_i` in the discrete-log gadget | by design; the proven relation is mod q. A bug only in a consumer needing integer semantics (§1.5) | Parker 2025 §4.4.2; zkSecurity 2026 |
-| a divisor proof malleated onto a related statement | the Further Review costs its own attack at a hash collision; the simulation-extractable composition closes the class for standard Bulletproofs (GBP formally open, §1.4) | Cypher Stack 2025; Veridise 2025 response; zkSecurity 2026 |
-| the "2y factor" and other points raised about SLVer Bullet | a separate protocol FCMP++ does not use | Veridise 2025 annotations; Cypher Stack 2026 |
-| divisors with a zero x-coefficient | completeness only: the prover resamples; never a false statement, never a blocked output (§2.5) | oxide `audits/divisors/README.md` |
-| membership does not extract an opening of `C` | intended; the range proof opens `C` | Cypher Stack 2024 §4 |
-| `r_j` is not extractable from SA/L | the composition extracts what the main relation needs | Cypher Stack 2024 §6–§7 |
-| variable-time torsion clearing | inputs are public chain data | Function Analysis §6.5 |
-| cofactor cleared before the sum in `unbiased_hash_to_ec` | equivalent to RFC 9380's order | Function Analysis §9.3.3 |
+| Unconstrained `s_i` in the discrete-log gadget | the relation is mod q by design. A bug only in a consumer that needs integers (§1.5) | FCMP++ spec §4.4.2; zkSecurity 2026 |
+| Divisor arithmetic that looks wrong modulo the field prime | earlier candidates of this shape were refuted by the gadget's own constraints. Read those first | §1.5 |
+| A point and its negation hash to the same x | `B_curve` is added first, so `±H~` give different x (§1.6) | FCMP++ spec §4.7 |
+| A divisor proof malleated onto a related statement | the Further Review puts its own attack at the cost of a hash collision | Cypher Stack 2025; zkSecurity 2026 |
+| Errors raised about SLVer Bullet, such as the "2y factor" | FCMP++ deploys Veridise's gadget, not SLVer Bullet | oxide `audits/divisors/README.md` |
+| Divisors with a zero x-coefficient | completeness only: the prover fails. Never a false statement, never a blocked output (§1.5) | oxide `audits/divisors/README.md` |
+| `invert().unwrap()` on that coefficient | prover-only, on a random blind, with negligible probability. A finding if a peer can choose the blind | §1.5 |
+| Membership does not extract an opening of `C` | intended; the range proof opens `C` | Cypher Stack 2024 §4 |
+| `r_j` is not extractable from SA/L | the composition extracts what the main relation needs | Cypher Stack 2024 §6, §7 |
+| Commitment masks are not independent | the last mask is chosen to balance, so the others fix it | Cypher Stack 2024 §4 |
+| Pseudo-outs outside the signed hash | each SA/L challenge hashes its own `C~` (§1.2) | oxide `Input::transcript` |
+| `reference_block` outside the signed hash | deliberate, for transaction chaining. (branch) A required coinbase output keeps every usable root unique, so a relayer cannot point the proof at another block | FCMP++ spec §5.6, §6.6; `Blockchain::validate_miner_transaction` |
+| Variable-time torsion clearing | inputs are public chain data | Function Analysis §6.5 |
+| Cofactor cleared before the sum in `unbiased_hash_to_ec` | equal to RFC 9380's order | Function Analysis §9.3.3 |
 | `point_to_wei_x_y` on `(0, −1)`; the sign of `fe_c` | both gave correct results before the fixes | TOB-MAGIC-FCMP-1, -4 |
-| zero scalars in `ge_double_scalarmult_*_p3` | current callers use random scalars; real only for a new caller on a tree without `ge_p3_0(r3)` | TOB-MAGIC-FCMP-2 |
-| step 18 (`K_s^j'` subgroup check) missing | redundant given a torsion-free `K_o` | `carrot_core` audit §5.2 |
-| C++ and Rust coinbase extensions differ | the 2026 spec matches the C++ (§3.6) | `carrot_core` audit §5.3 |
-| a 3-byte view tag | convenience, not security | follow-up §3.1 |
-| `anchor_sp` "is not an HMAC" | naming only; describe it as checked through a one-way function | Cypher Stack 2024 rec. 1; follow-up §0.2, §3.3 |
-| cofactor removed from `s_sr` | accepted, provided the §3.5 checks hold | follow-up §2.1 |
-| `reference_block` outside the signed hash | deliberate, for transaction chaining. (branch) `Blockchain::validate_miner_transaction` requires a coinbase output from the fork "so that we guarantee every usable tree root is unique", so a relayer cannot re-point the proof at a block with the same root | Parker 2025 §5.6, §6.6 |
-| twist attacks on Helios/Selene | the deployed pair has a secure twist and decoding rejects off-curve `x`; a report needs a path that skips `from_bytes` | Veridise 2025; oxide `audits/helioselene/README.md` |
+| Zero scalars in `ge_double_scalarmult_*_p3` | the callers are the range-proof provers, with random scalars. Real for a new caller on a tree without `ge_p3_0(r3)` | TOB-MAGIC-FCMP-2 |
+| `K_s^j'` subgroup check missing (step 18) | redundant given a torsion-free `K_o` | `carrot_core` audit §5.2 |
+| C++ and Rust coinbase extensions differ | the spec matches the C++ (§3.6) | `carrot_core` audit §5.3 |
+| A 3-byte view tag | a speed filter, not security | follow-up §3.1 |
+| The special anchor "is not an HMAC" | naming only | follow-up §0.2, §3.3 |
+| `SecretDerive(x) ⊕ SecretDerive(y) = anchor_enc` invites a birthday attack | an open request for a better formal argument. Cypher Stack shows no attack | Carrot audit §3.1.5 |
+| Cofactor removed from `s_sr` | accepted, provided the §3.5 checks hold | follow-up §2.1 |
+| Twist attacks on Helios/Selene | the deployed pair has a secure twist and decoding rejects off-curve x. A report needs a path that skips `from_bytes` | oxide `audits/helioselene/README.md` |
+| A discrete-log solver can forge proofs | all of FCMP++ and Carrot assumes that discrete log is hard. Carrot claims only address-conditional and internal forward secrecy | Carrot spec §9.3 |
 
 ---
 
-## 5. SPEC-angle checklist for FCMP++ and Carrot diffs
+## 5. Which section a diff needs
 
-Use when a diff touches `src/fcmp_pp`, `src/carrot_core`, `src/carrot_impl`,
-the FCMP++ or Carrot consensus checks, or the pinned monero-oxide `rev`.
-
-1. **Spec section.** Name the FCMP++ (Parker 2025) or Carrot (2026-09-21)
-   section implemented. The 2026 Carrot text changed `T` and binds `K_v^j` in `d_e`.
-2. **Generators.** `T`, `U`, `V`, `H`, `B_curve` and GBP vectors match their
-   derivations byte for byte; `T` is `dc42e1d3…` (spec §3.3.2, `src/crypto/generators.cpp`).
-3. **Relation.** Write it before and after; compare with the main relation
-   (Cypher Stack 2024), the GBP relation with `H_bold` (Cypher Stack GBP 2024)
-   and `R^dlog` (zkSecurity 2026). A wider relation needs a new proof.
-4. **Fiat-Shamir.** Everything a challenge depends on is hashed first
-   (`transcript` in `crypto/fcmps/src/lib.rs`; `SpendAuthAndLinkability::challenge`, oxide).
-5. **`L ≠ 0`, prime-order `L`.** `core::check_tx_inputs_keyimages_domain` runs for every input.
-6. **Root and layer count** come from the verifier's own DB (Parker 2025, §4.6).
-7. **Proof length** derives from `(inputs, layers)` within the C++ caps, never
-   zero, before Rust reads a byte.
-8. **x-only hashing.** `B_curve` on both sides at every layer; padding `Z = 0`;
-   no leaf with `x = 0` (spec §4.7, §6.1.3).
-9. **Leaves.** Legacy: torsion-cleared, non-identity, `I` from the original key.
-   Carrot: only consensus-checked `K_o`, `C_a`. Daemon and wallet agree on every
-   torsion coset; grow and trim stay symmetric (§2.1).
-10. **Encoding.** Canonical, on-curve decoding; identity handled as in Least
-    Authority Issue A's fix; Ed25519 conversions reject `Z = Y` and `x = 0`.
-11. **Divisors.** Mod-q coefficients; verifier recomputes `α`, `β`; `(0,0)` not
-    admissible, prover resamples; challenge derivation as analysed (§1.5).
-12. **GBP use.** One constraint per external scalar commitment; unused `G_bold`
-    coordinates omitted or constrained (zkSecurity #03, #06).
-13. **Carrot transcripts.** Separators, order, widths and byte order match spec
-    §7.4 and `config.h`; format changes update `tests/unit_tests/carrot_convergence.cpp`;
-    no hash input dropped silently (follow-up §2.3).
-14. **Keyed hashing.** Blake2b, "Monero" personalization, keyed by the secret
-    the spec puts first (`hash_base`; `carrot_core` audit §5.1).
-15. **X25519.** Unclamped; receiver-side point checks test order ℓ (spec §3.3.1; follow-up §0.1).
-16. **Scan.** Every success path checks the commitment (coinbase:
-    `K_s^j' = K_s`), then normal or special Janus; internal scans use `s_vb`;
-    view tags decide nothing (spec §8.1).
-17. **Coinbase.** Main addresses, `"payment"`, coinbase extension separators,
-    `"C" ‖ height` (spec §7.9, §7.4.1).
-18. **2-out rules.** One payment and one change; shared `D_e` per spec §7.5,
-    §7.8.4; duplicate `K_o` rejected.
-19. **Key tiers.** Each tier holds only its own secrets; `k_gi` binds `k_ps·T` (spec §5).
-20. **Constant time and zeroization** of prover secrets do not regress
-    (zkSecurity #01, #02; Least Authority Issue B).
-21. **Dependency bump.** A new oxide `rev` keeps the helioselene and GBP fixes;
-    diff `audits/*/README.md` for newly declined recommendations.
-22. **Master versus branch.** Ported crypto-ops fixes land in both; the branch
-    lacks TOB-MAGIC-FCMP-2's fix.
+| The diff touches | Ask first | Section |
+|---|---|---|
+| `rct::batchVerifyFcmpPpProofs`, `fcmp_pp::verify` or a new caller | do root, layers, `L` checks, balance and range checks all run in C++? | §1.1, §2.3 |
+| `generators.cpp`, `unbiased_hash_to_ec` | does each generator still match its derivation, in C++ and Rust? | §1.1, §2.2 |
+| `crypto-ops.c`, `fcmp_pp_crypto.cpp` | are return values checked, and do master and branch keep each other's fixes? | §2.1 |
+| `curve_trees.cpp`, tree tables | same skips, same torsion cosets, same roots on every node? | §1.6, §2.1 |
+| A challenge or transcript | is everything the challenge depends on hashed before it? | §1.2, §1.3 |
+| A GBP statement or circuit | what is the relation before and after? A wider one needs a new proof | §1.4, §2.4 |
+| The divisor gadget | does anything read coefficients as integers, or hints from the proof? | §1.5, §2.5 |
+| The monero-oxide `rev` | does it keep the `from_bytes`, `invert` and GBP fixes? Read the diff of `audits/*/README.md` for newly declined advice | §2.4, §2.6 |
+| `src/carrot_core`, `src/carrot_impl` | which spec text does it implement, and does every success path pass a Janus check? | §3 |
