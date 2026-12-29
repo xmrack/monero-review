@@ -533,6 +533,25 @@ forces it, so a candidate that only restates the link is not new. A candidate
 is new if it sends the address to another zone, or puts real sync data back on
 an outbound Tor or I2P connection (`is_anonymous_outbound`).
 
+## A raw peer byte in a portable-storage error line
+
+One raw peer byte in a portable-storage error line is not a finding on its
+own. The binary reader already logs more than that: the `duplicate key` error
+in `throwable_buffer_reader::read(section&)`
+(`contrib/epee/include/storages/portable_storage_from_bin.h`) carries the
+peer's raw section name, up to 255 bytes as read by `read_sec_name`. A new
+error line there that uses the same macro and log category gives a peer
+nothing new. List the existing line with
+`grep -n "duplicate key" contrib/epee/include/storages/portable_storage_from_bin.h`.
+
+Two facts about the sinks bound the impact. In
+`external/easylogging++/easylogging++.cc`,
+`DefaultLogDispatchCallback::dispatch` writes lines to the file unsanitised by
+design, while for the console it passes the payload through `sanitize` and
+catches the exception that can throw. And the level 0 categories in
+`get_default_categories` (`contrib/epee/src/mlog.cpp`) set
+`serialization:FATAL`, so these error lines are not written by default.
+
 ---
 
 None of this means "do not report". It means the report must name the guard you
