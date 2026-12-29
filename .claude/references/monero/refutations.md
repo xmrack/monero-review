@@ -521,8 +521,13 @@ after both `.key` and `.crt` exist leaves a pair the next start loads.
 
 ## A hidden service shows its own zone who it is
 
-With `--anonymous-inbound` set, two disclosures to peers in that zone are by
-design. `handle_timed_sync` (`src/p2p/net_node.inl`) adds the node's
+With `--anonymous-inbound` or `--i2p-sam` set, two disclosures to peers in
+that zone are by design. `--i2p-sam` needs no `--anonymous-inbound`: its
+inbound direction is on by default (`max_in_connections(-1)` in the
+`i2p_sam_config` constructor, `src/p2p/net_node.h`), and the
+`set_destination_handler` callback in `node_server::handle_command_line`
+(`src/p2p/net_node.inl`) calls `set_our_address` for the I2P zone.
+`handle_timed_sync` (`src/p2p/net_node.inl`) adds the node's
 hidden-service address to its reply on an outbound connection in that zone
 (`outgoing_to_same_zone`), as `docs/ANONYMITY_NETWORKS.md` documents. And
 `handle_handshake` sends real `CORE_SYNC_DATA` to every peer that dials the
@@ -532,6 +537,19 @@ the same node on clearnet. The docs do not say so, but the height filter
 forces it, so a candidate that only restates the link is not new. A candidate
 is new if it sends the address to another zone, or puts real sync data back on
 an outbound Tor or I2P connection (`is_anonymous_outbound`).
+
+## The sync-search drop is not a Tor or I2P stream rotation
+
+`t_cryptonote_protocol_handler::update_sync_search`
+(`src/cryptonote_protocol/cryptonote_protocol_handler.inl`) drops an outbound
+peer to find syncing peers, not to bound how long a Tor or I2P peer keeps one
+stream (the concern in `docs/ANONYMITY_NETWORKS.md`, "I2P/Tor Stream Used
+Twice"). Its pick, `last_synced_peer_id`, is the last non-anchor peer in
+connection-map iteration order (`m_connects` in
+`contrib/epee/include/net/levin_protocol_handler_async.h`), not the oldest.
+Hidden-zone peers never sync: `process_payload_sync_data` marks them with
+`set_state_normal`. So a change that exempts them from the drop removes no
+privacy guard.
 
 ---
 

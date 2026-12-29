@@ -639,10 +639,17 @@ order the code takes them (`add_host_fail` → `block_host`;
   only logs a warning); UPnP was removed.
 - `i2p_address::store` writes port **1**, not 0, for compatibility.
 - In `src/net/parse.cpp`, `get_network_address` returns
-  `net::error::unsupported_address` for anything hostname-shaped, and callers
-  treat that specific error as "try DNS". `get_tcp_endpoint` returns the same
-  error for a valid `.onion` or `.i2p` address, so such a caller must refuse
-  those names itself, as `socks::endpoint::get` does.
+  `net::error::unsupported_address` for anything hostname-shaped. Its suffix
+  tests are case-sensitive, so an upper-case `.ONION` or `.I2P` name gets that
+  error too. Only the `--add-peer` branch of `node_server::handle_command_line`
+  (`src/p2p/net_node.inl`) checks for that specific error before trying DNS.
+  `node_server::parse_peers_and_add_to_container` (same file), which serves
+  `--add-exclusive-node`, `--add-priority-node` and `--seed-node`, tries DNS on
+  any parse error, including a malformed `.onion` or `.i2p` address
+  (`git grep -n unsupported_address -- src` lists the users).
+  `get_tcp_endpoint` returns the same error for a valid `.onion` or `.i2p`
+  address, so a caller that treats it as "try DNS" must refuse those names
+  itself, as `socks::endpoint::get` does.
 
 ---
 
