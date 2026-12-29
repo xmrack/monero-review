@@ -201,6 +201,17 @@ difference between paths is only a consensus break if both paths run on real
 nodes. Establish which are built and used in production before assigning
 severity. A divergence on an architecture or build option nobody ships is a LOW.
 
+The same goes for build logic. `contrib/depends/toolchain.cmake.in` sets
+`CMAKE_SYSTEM_NAME`, and sets `CMAKE_C_COMPILER_TARGET` and
+`CMAKE_CXX_COMPILER_TARGET` to `@host@`. The depends, Guix and Docker release
+builds all use that toolchain file (the `Dockerfile` passes it to CMake).
+Setting `CMAKE_SYSTEM_NAME` in a toolchain file makes CMake treat the build as
+a cross build. So CMake logic gated on `NOT CMAKE_CROSSCOMPILING`, or on the
+compiler targets being unset, never runs in a release build, and a defect there
+reaches only native developer builds. Check with
+`grep -n 'CMAKE_SYSTEM_NAME\|COMPILER_TARGET' contrib/depends/toolchain.cmake.in`
+and `grep -n toolchain Dockerfile` on the head you are reviewing.
+
 ## The construction already constrains it
 
 In proof systems, an operation that looks wrong in isolation is often
