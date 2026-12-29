@@ -533,6 +533,18 @@ forces it, so a candidate that only restates the link is not new. A candidate
 is new if it sends the address to another zone, or puts real sync data back on
 an outbound Tor or I2P connection (`is_anonymous_outbound`).
 
+## A duplicate txpool insert does not throw
+
+`BlockchainLMDB::add_txpool_tx` (`src/blockchain_db/lmdb/db_lmdb.cpp`) does not
+throw when the txid is already in the pool tables. The `lmdb_db_open` calls for
+`LMDB_TXPOOL_META` and `LMDB_TXPOOL_BLOB` in the same file open `txpool_meta`
+and `txpool_blob` without `MDB_DUPSORT`, and `mdb_cursor_put`
+(`external/db_drivers/liblmdb/mdb.c`) returns `MDB_KEYEXIST` for
+`MDB_NODUPDATA` only in `MDB_DUPSORT` tables, so the put overwrites the
+existing entry. A claim that a duplicate pool insert throws, and so rejects a
+block or transaction, does not hold. Re-check the table flags and the put flags
+on the head you are reviewing; a change to either can reopen this.
+
 ---
 
 None of this means "do not report". It means the report must name the guard you
