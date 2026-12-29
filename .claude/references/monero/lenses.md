@@ -224,8 +224,9 @@ CRITICAL. A product of two peer-controlled counts is the usual shape.
 
 ## concurrency
 
-Look at `m_blockchain_lock` and the pool lock, the `CRITICAL_REGION_*`
-macros, and anything shared with the P2P threads or the RPC server.
+Look at `m_blockchain_lock` and the pool lock, the `CRITICAL_REGION_*`,
+`RLOCK` and `RWLOCK` macros, and anything shared with the P2P threads or the
+RPC server.
 
 Ask what lock protects each read and write, and whether two locks are taken in
 different orders on different paths. `errors-and-concurrency.md` lists the

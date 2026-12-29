@@ -526,8 +526,9 @@ reuses a tag or omits one.
 v1 challenge `Hs(msg || D || X || Y)` binds neither `R`, `A` nor `B`; v2 adds
 `HASH_KEY_TXPROOF_V2`, `R`, `A`, `B`. The wallet still accepts v1 proofs.
 `check_tx_proof` checks only that its points decode, with no identity or
-subgroup check; wallet callers pass torsion-cleared keys
-(`crypto::pubkey_clear_torsion`).
+subgroup check. `wallet2::check_tx_proof` clears torsion from the transaction
+keys for an InProof only; an OutProof gets them as they are on chain. No
+caller clears the address keys.
 
 **A PR is risky here if it** extends v1 acceptance, adds a DLEQ-style proof
 without statement and context in the challenge, or uses `check_tx_proof` on a

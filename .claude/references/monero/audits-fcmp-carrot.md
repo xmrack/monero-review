@@ -14,7 +14,10 @@ checked in.
 | **(oxide)** | `monero-oxide` `fcmp++` | `31c26d96e` (2026-08-18), the revision the branch pins in `src/fcmp_pp/fcmp_pp_rust/Cargo.toml` |
 
 (oxide) paths are relative to the monero-oxide root. Master pins monero-oxide
-`77788c36` (2026-09-22), not `31c26d96e`. Master has the leaf pipeline, the
+`77788c36` (2026-09-22), not `31c26d96e`. The two differ only in
+`crypto/helioselene`: more `zeroize` calls, and a README policy that a lack of
+inherent zeroization is not a security issue. Field results are the same.
+Master has the leaf pipeline, the
 DB tree code behind `ENABLE_FCMP_INTEGRATION` (default off), proof
 verification (`fcmp_pp::verify`, `rct::batchVerifyFcmpPpProofs`) with test
 callers only, and a `txout_to_carrot_v1` stub that consensus rejects;

@@ -43,7 +43,8 @@ against a Monero fork's exchange after the public fix described the bug.
 **Fix today.** See the next entry. The "received output ignored" branch in
 `wallet2::process_new_transaction` (one-time key already in `m_pub_keys`)
 subtracts the amount from `tx_money_got_in_outs`, so a duplicate reaching
-it does not reach `m_payments`.
+it is not credited. The map entry stays, so the transaction can still get a
+payment row with `m_amount` 0.
 
 **A PR reintroduces this if it** adds a loop over a `tx_extra` field or key
 source that credits an amount outside the per-output `output_found` guard;

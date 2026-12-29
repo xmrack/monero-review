@@ -79,7 +79,7 @@ encrypted under keys derived from `m_custom_background_key` (itself
 so the password that opens the background cache is deliberately not the wallet
 password.
 
-Five things follow, and a diff can break each of them:
+Six things follow, and a diff can break each of them:
 
 - **The background instance must not hold a spend key.** A separate `wallet2`
   is built in `process_background_cache_on_open` with `m_is_background_wallet
@@ -97,6 +97,10 @@ Five things follow, and a diff can break each of them:
   normal wallet is opened, so "the user opened their wallet" reaches a
   deserializer over a second, separately-encrypted file. Everything true of
   the main cache as an attack surface is true of this one.
+- **A failed replay must not run twice.** `process_background_cache` clears
+  `first_refresh_done` before it detaches. Without that, the next open replays
+  an emptied set and drops the detached transfers, because `wallet2::load`
+  only logs the failure.
 - **Background-ness is inferred from the keys file.** In `wallet2::load_keys_buf`,
   if the password key yields neither the JSON nor the v0 format, the custom
   background key is tried and, if that parses, the wallet opens with
@@ -525,10 +529,9 @@ that.
 
 ## Multisig, from the wallet side
 
-The arithmetic lives in `src/multisig/` (see `subsystems-crypto.md`). What
-lives here is the transport: `src/wallet/message_store.{h,cpp}` and
-`message_transporter.{h,cpp}` move key-exchange and signing messages between
-participants.
+The arithmetic lives in `src/multisig/` (see `subsystems-crypto.md`). Master
+has no built-in message transport: participants exchange messages outside the
+wallet, and `wallet2` parses what they import.
 
 The security question is almost never the arithmetic — it is
 **authentication of configuration**: whether a participant, or someone

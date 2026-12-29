@@ -106,7 +106,10 @@ freebsd, linux, mingw32, default), `patches/`, `builders/`, and
 
 Each package `.mk` pins a **source URL and a SHA-256**. Changing either is a
 supply-chain change. `contrib/depends/README.md` and `packages.md` describe the
-mechanism.
+mechanism. When the primary fetch fails, **a hash mismatch included**,
+`fetch_file` in `funcs.mk` tries `FALLBACK_DOWNLOAD_PATH` under the same hash.
+So a passing build does not show that a new hash matches the upstream file.
+Check it against upstream's own published checksum.
 
 ## `contrib/guix` — the reproducible release build
 

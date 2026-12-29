@@ -255,7 +255,10 @@ controls nothing.
   not. `CRITICAL_REGION_BEGIN` opens a brace that `CRITICAL_REGION_END()`
   closes.
 - Not every acquisition is a macro: `blockchain.cpp` also calls
-  `m_tx_pool.lock()` and `m_blockchain_lock.lock()` / `unlock()` directly.
+  `m_tx_pool.lock()` directly.
+- `RLOCK(x)` and `RWLOCK(x)` in the same file take `m_blockchain_lock` shared
+  and exclusive until the end of the scope. `errors-and-concurrency.md` has
+  the nesting rule.
 - It relies on C++17 CTAD — there is no template argument.
 
 **Logging.** `MERROR` / `MWARNING` / `MINFO` / `MDEBUG` / `MTRACE` →

@@ -426,12 +426,15 @@ case still rests on the resync above. And a throw inside
 `m_multisig_rescan_info` installed, because it is cleared only at the end of
 `wallet2::refresh`.
 
-Three limits:
+Four limits:
 
 - **Only at or above the fork height.** State the daemon influenced below the
   point the wallet detaches to is untouched, and so is anything already written
   outside `wallet2`'s own containers -- a key image published to the network,
   a file on disk, a txid revealed to the node.
+- **It needs a block id that differs.** A daemon that serves altered
+  transaction bodies under a genuine block blob leaves no difference, so no
+  later resync detaches the result (`flows.md` §3). Only a rescan does.
 - **It needs the wallet to actually resync against an honest daemon.** A wallet
   that keeps talking to the hostile node never reorgs and never detaches. If
   the finding's damage lands while still connected, this refutation does not

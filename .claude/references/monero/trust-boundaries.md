@@ -138,6 +138,13 @@ surface on every HTTP RPC server. A
 `MAP_URI_AUTO_BIN2` body is parsed with `load_t_from_binary` and **no**
 `limits_t`; only `MAX_RPC_CONTENT_LENGTH` bounds it.
 
+**The HTTP daemon RPC bans hosts.** A failed chain lookup in `get_blocks.bin`
+or `get_hashes.bin` adds to a score (`core_rpc_server::add_host_fail`). Above
+`RPC_IP_FAILS_BEFORE_BLOCK` the host goes on the P2P block list, which every
+HTTP RPC server of the daemon uses as its filter. Loopback is not exempt, so
+clients behind one local forwarder share a ban. `--disable-rpc-ban` turns it
+off.
+
 A finding reachable only by an unrestricted client is usually not a finding,
 because that client is already trusted with far more. A finding on the
 restricted surface of a public node is the real thing.
@@ -231,8 +238,10 @@ A network attacker is usually equivalent. `--daemon-ssl` defaults to
 `autodetect`. That mode reconnects in plaintext when the TLS handshake fails
 (`blocked_mode_client::connect` in `net_helper.h`). Even when TLS succeeds in
 that mode, the verify callback in `contrib/epee/src/net_ssl.cpp` accepts an **unverified**
-certificate and only logs "SSL peer has not been verified". Only a
-fingerprint or a CA-verified mode authenticates the node.
+certificate and only logs "SSL peer has not been verified". A pinned
+fingerprint or a CA file authenticates the node only when SSL support is
+`enabled`. Giving one on the wallet's command line sets that, unless
+`--daemon-ssl` is given too.
 
 `--trusted-daemon` (assumed by `make_basic` when the address is `localhost`,
 `*.localhost` or a loopback literal, via `tools::is_local_address`) enables
@@ -267,17 +276,14 @@ loss for whoever acts on the balance.
 ## 6. Co-signer messages — multisig and cold signing
 
 `src/multisig/`, `src/wallet/wallet2.cpp` multisig paths,
-`src/wallet/pending_tx_validation.cpp`, `src/wallet/message_store.cpp` and
-`message_transporter.cpp` (MMS), and the unsigned and signed transfer blobs a
-cold wallet exchanges
+`src/wallet/pending_tx_validation.cpp`, and the unsigned and signed transfer
+blobs a cold wallet exchanges
 
 A co-signer is a counterparty, not a colleague. Every message arriving from one
 is attacker-controlled input from the perspective of the wallet that parses it:
 key-exchange rounds (`multisig_kex_msg.cpp`, `parse_and_validate_msg`), partial
 signatures and the nonce commitments they carry, and the unsigned/signed tx
 blobs moved on a USB stick between a view-only wallet and an offline signer.
-The multisig messaging system (MMS) also takes messages over PyBitmessage: hand-parsed
-XML, double base64, then `load_t_from_json` into `transport_message`.
 
 Most of the enforcement is in `src/wallet/pending_tx_validation.cpp`, not
 `wallet2.cpp`: `check_consistent_ins_outs`,
@@ -388,9 +394,10 @@ Two consequences reviewers miss:
   0` become consensus at v17 (`HF_VERSION_REJECT_LARGE_EXTRA`,
   `HF_VERSION_REJECT_UNLOCK_TIME`); the fee stays policy. Check which version
   a change targets.
-- **The pool feeds the block template.** `get_block_template_backlog` takes pool
-  transactions without re-running `ver_non_input_consensus`; it relies on
-  `tx_memory_pool::validate` re-checking the pool when the fork changes. A pool
+- **The pool feeds the block template.** `get_block_template_backlog` re-runs
+  `ver_non_input_consensus` only when an entry's `nic_verified_hf_version` is
+  not the current fork version. A rule tightened without a new version is not
+  re-checked on transactions already in the pool. A pool
   that holds anything consensus rejects makes every default miner build an
   invalid block, which stops the chain.
 
@@ -540,7 +547,7 @@ signed hashes.
 
 ## 11. DNS and the other ways the node learns about the world
 
-`src/common/dns_utils.cpp`, `src/common/updates.cpp`, `node_server::get_dns_seed_nodes`,
+`src/common/dns_utils.cpp`, `src/common/updates.cpp`, `node_server::get_seed_nodes`,
 `core::check_updates`, `core_rpc_server::on_get_public_nodes`
 
 - **Operator hostnames are always resolved.** `append_net_address`
@@ -548,11 +555,10 @@ signed hashes.
   `--add-priority-node`, `--add-exclusive-node` and `--seed-node` with the
   system resolver whatever `--proxy-allow-dns-leaks` says; only the automatic
   lookups below are gated.
-- **Seed nodes.** A fresh node looks up DNS seeds. Answers are thrown away
-  only when DNSSEC is available and fails to validate; an unsigned answer is
-  accepted. So a resolver or on-path attacker can supply the first peers of a
-  new node, which helps an eclipse attack. Seed lookups are skipped behind
-  `--proxy` unless `--proxy-allow-dns-leaks` is set.
+- **Seed nodes are compiled in.** `get_seed_nodes` and `get_ip_seed_nodes`
+  (`net_node.inl`) hold the IP, onion and I2P addresses. No DNS lookup finds
+  seeds. A change to those lists changes which peers every new node trusts
+  first.
 - **TXT records** (`load_txt_records_from_dns`: DNSSEC-valid, at least two,
   majority agreement) feed update checks (`--check-updates`, default
   `notify`), DNS checkpoints and the DNS blocklist (`--enable-dns-blocklist`,

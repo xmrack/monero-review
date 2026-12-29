@@ -112,7 +112,9 @@ limit (`is_host_limit`) are virtuals called from
 (`is_income`). The I2P SAM inbound handler (a lambda in
 `node_server::handle_command_line`) receives bytes before `start_internal`
 and runs both checks itself; `start_internal` then checks again. The daemon
-implements both in `node_server`. The RPC server's limit
+implements both in `node_server`. Its `is_host_limit` refuses inbound Tor and
+I2P peers until the node is synchronized, which never happens under
+`--no-sync`. The RPC server's limit
 is `http_server_impl_base::is_host_limit`; it has no filter of its own —
 `core_rpc_server::init` installs the `node_server`
 (`set_connection_filter(&m_p2p)`). Any HTTP 500 sets `m_want_close`
@@ -434,10 +436,19 @@ and an atomic counter.
 `prune_worker` only ever deletes from `m_txs_prunable` and
 `m_txs_prunable_tip`; v1 transactions are never pruned and tip blocks
 (`CRYPTONOTE_PRUNING_TIP_BLOCKS` = 5500) are never pruned. Pruned block sync
-(`--sync-pruned-blocks`) starts at `HF_VERSION_DYNAMIC_FEE` (the RingCT fork),
-and `get_pruned_transaction_weight` (`cryptonote_format_utils.cpp`)
-reconstructs weight for every type from `RCTTypeFull` to
-`RCTTypeBulletproofPlus`, Borromean included.
+(`--sync-pruned-blocks`, which needs `--fast-block-sync`) asks for pruned data
+only when `can_sync_pruned_blocks` and `should_ask_for_pruned_data`
+(`cryptonote_protocol_handler.inl`) hold for the whole span:
+
+- it starts at or above the `HF_VERSION_DYNAMIC_FEE` (RingCT) fork height;
+- it ends at least `CRYPTONOTE_PRUNING_TIP_BLOCKS` before the end of the
+  compiled block-hash area, which keeps the node's own tip in full;
+- every block has a compiled weight (`has_block_weights`);
+- the node has a pruning seed, and the span avoids its own stripe.
+
+`get_pruned_transaction_weight` (`cryptonote_format_utils.cpp`) reconstructs
+weight for every type from `RCTTypeFull` to `RCTTypeBulletproofPlus`,
+Borromean included.
 
 **Traps.**
 
@@ -605,7 +616,8 @@ inbound key is persisted as `i2p_private_key` in the data directory.
 **Peer lists.** White (verified), gray (heard about), anchor (eclipse
 resistance). An address enters the white list only after a successful outbound
 handshake or a successful **back-ping** proving the advertised port accepts
-connections and returns the same peer id. `last_seen` from a remote peer is
+connections and returns the same peer id. `--add-peer` entries skip both
+(`node_server::init`). `last_seen` from a remote peer is
 never trusted — `sanitize_peerlist` zeroes it.
 
 **Lock order inside the node:** `m_host_fails_score_lock` →
