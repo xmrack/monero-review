@@ -380,7 +380,12 @@ For each defect and each guard the diff adds, check the siblings:
   reaching `core::handle_incoming_tx` with different `relay_method` values,
   plus transactions arriving inside a block (`kept_by_block`).
 - **Blocks:** `handle_notify_new_block`, `handle_notify_new_fluffy_block`,
-  the RPC `on_submitblock` and ZMQ `SubmitBlock`, and `blockchain_import`.
+  the RPC `on_submitblock`, and `blockchain_import`. ZMQ `SubmitBlock` is not
+  a reachable path: the `DaemonHandler::handle` overload and its message class
+  exist, but the `handlers[]` table in `src/rpc/daemon_handler.cpp`, the only
+  place `DaemonHandler::handle(std::string&&)` looks methods up, has no entry
+  for it, so a client asking for it gets `BAD_REQUEST` (check with
+  `git grep -n -i 'submit_\?block' -- src/rpc src/daemon`).
 - **Daemon RPC:** the JSON handlers, their binary twins (`on_get_outs` and
   `on_get_outs_bin`, `get_blocks.bin`) and the ZMQ `DaemonHandler::handle`
   overloads, each with its own restricted check.
