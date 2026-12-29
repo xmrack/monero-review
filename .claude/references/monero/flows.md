@@ -128,14 +128,24 @@ attacker-exposed sequence in the daemon.
     `add_block_as_invalid`; other failures leave the id uncached.
 12. **`BlockchainLMDB::add_block`** — `src/blockchain_db/lmdb/db_lmdb.cpp`,
     inside the still-open batch. Throws `BLOCK_EXISTS`, `BLOCK_PARENT_DNE`,
-    `KEY_IMAGE_EXISTS` on conflict. It calls `BlockchainDB::add_block`
+    `KEY_IMAGE_EXISTS` on conflict, and `TX_EXISTS` when a transaction hash is
+    already in `tx_indices` (`BlockchainLMDB::add_transaction_data`; find the
+    sites with `git grep -n TX_EXISTS -- src`).
+    `Blockchain::handle_block_to_main_chain` catches only `KEY_IMAGE_EXISTS`
+    and `std::exception`, so `TX_EXISTS` lands in the generic handler, which
+    also clears `m_batch_success`. `add_block` calls `BlockchainDB::add_block`
     (`blockchain_db.cpp`) with the `transparent_amount_commitments` map built
     in step 11 (`collect_transparent_amount_commitments`); v1 and coinbase
     output commitments come from that map, and a missing amount throws. Under
     `ENABLE_FCMP_INTEGRATION` it then runs `handle_fcmp_tree`.
 13. **`cleanup_handle_incoming_blocks` → `batch_stop` or `batch_abort`.**
     Committed only if `m_batch_success` is still true, and only by the thread
-    that opened the batch.
+    that opened the batch. The abort rolls back LMDB only: on failure
+    `Blockchain::cleanup_handle_incoming_blocks` (`blockchain.cpp`) calls just
+    `batch_abort`, while `BlockchainDB::add_block` (`blockchain_db.cpp`) has
+    already called `m_hardfork->add` for each earlier block in the batch. The
+    in-memory `HardFork` state (`current_fork_index`, `versions`,
+    `last_versions`) those calls advanced is not rebuilt.
 
 **Trust boundaries crossed:** peer → process (steps 1–8, twice: framing then
 payload); the binary's own embedded hash list → process (step 11, see the
