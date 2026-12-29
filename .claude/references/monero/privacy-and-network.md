@@ -269,11 +269,13 @@ removes ring statistics but not fee, shape, `tx_extra` or network leaks.
   selected.
 - **Distinctive self-advertisement.** ProxyMark identified hidden services by
   their own onion address coming last in timed-sync responses with a live
-  `last_seen`. On master `handle_timed_sync` inserts `m_our_address` only
-  when it replies on an outbound connection in that address's zone
-  (`outgoing_to_same_zone`). It goes at a random position with `last_seen`
-  0, once per connection (`sent_addresses`). `docs/ANONYMITY_NETWORKS.md` documents
-  this sharing under "Inbound Connections".
+  `last_seen`. On master `handle_timed_sync` adds the own address only when
+  it replies on an outbound connection in that address's zone
+  (`outgoing_to_same_zone`), the node is synchronized or runs `--no-sync`
+  (`delay_peerlist`), and the reply already holds an entry for a third host.
+  It goes at a random position with `last_seen` and `pruning_seed` 0, once per
+  connection (`sent_addresses`). `docs/ANONYMITY_NETWORKS.md` documents this
+  sharing under "Inbound Connections".
 - **Sync data on a hidden service.** A hidden service sends its real
   `CORE_SYNC_DATA` (height, top id, cumulative difficulty, pruning seed) to
   every peer that dials it, from `handle_handshake` and from timed syncs. It
@@ -409,19 +411,28 @@ for public and private zones.
 - **Lists** (`peerlist_manager`, `net_peerlist.h`): white, one entry per host
   (`evict_host_from_peerlist`); gray, keyed by address and port; anchor,
   outbound peers by `first_seen`.
-- **Filling.** `connections_maker` tries anchors, then white until
-  `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of slots (all while a pruning
-  stripe is needed), then gray; seeds (`get_ip_seed_nodes`,
-  `get_dns_seed_nodes`) when white is empty or nothing connects.
+- **Filling.** While fewer than `P2P_DEFAULT_WHITELIST_CONNECTIONS_PERCENT` of
+  slots are in use, `connections_maker` tries anchors, then white, then gray.
+  Above that share it tries gray before white. While a pruning stripe is
+  needed, the first order applies to every slot, in every zone. Seeds are
+  compiled in (`get_seed_nodes`), and are used when white is empty or nothing
+  connects.
 - **Candidate filtering.** `make_new_connection_from_peerlist` keeps one entry
   per host, shuffles, keeps one per IPv4 /24 or IPv6 /32, and skips subnets
   already connected; if nothing remains it retries without the subnet filter.
+  On the public zone it also skips entries whose nonzero `pruning_seed` is not
+  on the stripe from `get_next_needed_pruning_stripe`, which counts connected
+  peers, inbound ones included, by the seed they claim.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
+  syncing, it drops one synced non-anchor outbound peer, in every zone. Tor
+  and I2P peers never count as syncing. A peer that reports `peer_id` 0 is not
+  counted, so one of them keeps the zone below full and stops the drop.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
-  minute. An inbound peer that advertises `my_port` and answers a ping-back
-  (`try_ping` in `handle_handshake`) enters the white list.
+  minute. It takes the peer id from that handshake, but copies `pruning_seed`
+  and the RPC fields from the gossiped entry. An inbound peer that advertises
+  `my_port` and answers a ping-back (`try_ping` in `handle_handshake`) enters
+  the white list.
 - **Sharing.** `get_peerlist_head` with `anonymize` shuffles the whole white
   list, keeps `P2P_DEFAULT_PEERS_IN_HANDSHAKE`, and zeroes `last_seen`;
   `sent_addresses` stops repeats on a connection.
@@ -433,8 +444,8 @@ for public and private zones.
   (`is_forbidden_ipv6_address`), loopback and local entries, IPv4 entries
   with a zero IP or a port equal to their RPC port, and entries with a
   nonzero `pruning_seed` out of range; it zeroes `last_seen` on the rest. For
-  IPv6, "local" is link-local only (`ipv6_network_address::is_local`,
-  `contrib/epee/src/net_utils_base.cpp`), so unique-local, site-local and
+  IPv6, "local" is link-local, site-local or unique-local
+  (`ipv6_network_address::is_local`, `contrib/epee/src/net_utils_base.cpp`), so
   multicast addresses pass. `merge_peerlist` adds the rest to gray, skipping
   forbidden IPv6, recently failed and not-`is_remote_host_allowed` addresses
   (the filter in `node_server::handle_remote_peerlist`,

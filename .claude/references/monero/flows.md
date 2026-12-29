@@ -245,10 +245,12 @@ value); process → ZMQ subscribers and `--block-notify` (step 11, fired
     out of `relay_category::broadcasted`.
 13. **`tx_memory_pool::get_block_template_backlog`**, called from
     `Blockchain::create_block_template`, which pops the last selected tx and
-    retries if `construct_miner_tx` fails. Walks
+    retries if `construct_miner_tx` fails. Returns an empty list when
+    `expected_tip` is not the current tip. Walks
     `m_txs_by_fee_and_receive_time`; key-image conflicts are found through the
     `m_spent_key_images` bimap, without parsing the tx; `is_transaction_ready_to_go`
-    re-runs `check_tx_inputs` only. **A tx is skipped unless
+    runs `ver_non_input_consensus` if the entry was not verified at the current
+    fork version, then `check_tx_inputs`. **A tx is skipped unless
     `meta.matches(category)`**, where `category` is `relay_category::legacy`
     (block, fluff or `none`), or `relay_category::broadcasted` (block or fluff)
     when `include_sensitive` is false (restricted RPC `getblocktemplate`). A
@@ -326,16 +328,20 @@ control. The daemon is untrusted and the keys are in the process.
 9. **`wallet2::store`** — not part of refresh. The cache is chacha20-encrypted
    with **no MAC**: confidential, not authenticated.
 
-**What the wallet takes on trust from the daemon, and cannot check:**
+**What the wallet takes on trust from the daemon, and does not check:**
 
-- `m_global_output_index`, copied verbatim from `res.output_indices`. Unused
-  during scanning; used later to build ring offsets when spending.
+- `m_global_output_index`, copied verbatim from `res.output_indices`. Spending
+  uses it to build ring offsets. Scanning uses it to match ring members with
+  `m_track_uses` and in background sync.
 - The RCT output distribution (flow 2, step 4).
 - Block timestamps, used by `should_skip_block`.
 - **The pairing of a served tx blob with the block's `tx_hashes` entry.** The
   txid recorded on a `transfer_details` comes from the block header; the
   contents come from a separately supplied blob, and nothing checks the two
-  match.
+  match. For v2 and later the wallet has what it needs: a pruned
+  `/getblocks.bin` reply carries `tx_blob_entry::prunable_hash`, which
+  `get_pruned_transaction_hash` turns into the txid. A pruned v1 body cannot
+  be checked.
 
 **Traps.**
 

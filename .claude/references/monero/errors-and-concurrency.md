@@ -181,7 +181,6 @@ In a running daemon (each verified by its creation site):
 |---|---|
 | **10** P2P/epee ASIO workers, shared by **every** network zone (public, Tor, I2P zones are constructed on the public zone's `io_context`) | `node_server::run` (`src/p2p/net_node.inl`) — `int thrds_count = 10;` |
 | the peers-logger thread | `node_server::run` (`mPeersLoggerThread`) |
-| one transient thread **per DNS seed lookup** | `node_server::get_dns_seed_nodes` (`dns_threads`) |
 | **2** io threads **per RPC server** (a second, restricted server exists when `--rpc-restricted-bind-port` is set) | `src/daemon/rpc.h` — `m_server.run(2, false)`; servers built in `src/daemon/daemon.cpp` |
 | one ZMQ thread | `ZmqServer::run` (`src/rpc/zmq_server.cpp`) |
 | one Blockchain async thread, running `io_context::run` | `Blockchain::init` (`m_async_pool.create_thread`) |
@@ -280,6 +279,21 @@ a finding. But the macro deduces the lock type, so it is also used on plain
 re-locking deadlocks — check the member's declared type. The generated
 variable name is fixed, so two in one scope is a redefinition error.
 
+**`Blockchain::m_blockchain_lock` is not a `critical_section`.** It is a
+`tools::recursive_shared_mutex` (`src/common/recursive_shared_mutex.h`).
+`RLOCK` takes it shared. `RWLOCK`, `CRITICAL_REGION_*` and `Blockchain::lock`
+take it exclusive.
+
+- **Shared then exclusive on one thread throws** `std::runtime_error`
+  ("upgrading shared to exclusive is not supported"). Every other nesting is
+  allowed. So an `RLOCK` function that reaches an exclusive one, or a pool
+  function that locks the `Blockchain` object, is a finding.
+- **Readers run at the same time.** A function under `RLOCK` that writes a
+  member, even a `mutable` cache, needs another lock.
+- **Ownership is per thread, and a waiting writer blocks new readers.** A
+  thread that holds it shared can deadlock if it waits for a pool job that
+  also takes it.
+
 ## Strands, not mutexes, in two places
 
 - **epee networking**: each connection has **two** strands — `m_strand`
@@ -357,6 +371,16 @@ return or throw between prevent and allow leaves the gate set, and every later
 non-nested transaction spins forever. Both existing resize paths
 (`BlockchainLMDB::do_resize` and `lmdb_resized`) contain `throw0` calls in that
 window.
+
+The barrier covers only threads counted in `num_active_txns`:
+
+- `lmdb_resized` runs when another process grew the file. It waits at the gate
+  while its caller is still counted, so two threads that both get
+  `MDB_MAP_RESIZED` wait for each other.
+- `need_resize`, `do_resize` and `sync` read the mapped meta page through
+  `mdb_env_info`, `mdb_env_stat` or `mdb_env_sync` with no count.
+  `m_synchronization_lock` keeps `do_resize` apart from `store_blockchain`,
+  but `lmdb_resized` does not take it.
 
 **Waiting for `m_blockchain_lock` inside an LMDB read transaction can
 deadlock.** `Blockchain::prepare_handle_incoming_blocks` holds the lock and
