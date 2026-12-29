@@ -418,7 +418,17 @@ for public and private zones.
   already connected; if nothing remains it retries without the subnet filter.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone.
+  syncing, it drops one synced outbound peer, in every zone. The code means
+  to skip anchors, but the skip never takes effect, so an anchor can be the
+  one dropped. `update_sync_search` tests `context.m_anchor` on the live
+  connection context, and master sets that field only on a detached copy: the
+  `con` that `zone.m_connect` returns in
+  `node_server::connect_and_handshake_with_peer` (`src/p2p/net_node.inl`).
+  The callback in `node_server::do_handshake_with_peer` then runs
+  `context_ = context`. `git grep -n 'm_anchor\b' -- src` shows the
+  assignment and the readers, `update_sync_search` and
+  `should_drop_connection`
+  (`src/cryptonote_protocol/cryptonote_protocol_handler.inl`).
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
   minute. An inbound peer that advertises `my_port` and answers a ping-back
   (`try_ping` in `handle_handshake`) enters the white list.
