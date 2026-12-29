@@ -79,7 +79,7 @@ encrypted under keys derived from `m_custom_background_key` (itself
 so the password that opens the background cache is deliberately not the wallet
 password.
 
-Five things follow, and a diff can break each of them:
+Six things follow, and a diff can break each of them:
 
 - **The background instance must not hold a spend key.** A separate `wallet2`
   is built in `process_background_cache_on_open` with `m_is_background_wallet
@@ -109,6 +109,19 @@ Five things follow, and a diff can break each of them:
   (`process_background_cache_on_open`, under "If the background wallet files
   don't exist, recreate them"). A path that recreates on absence is a path
   an attacker can force by deleting.
+- **Custom-password mode wipes user data from the in-memory wallet while it
+  syncs, including every transfer's `m_frozen` flag.** See
+  `wallet2::start_background_sync`, `wallet2::store_background_cache` and
+  `wallet2::clear_user_data` in `src/wallet/wallet2.cpp`. The flags return only
+  when `stop_background_sync` reloads the main cache, so a frozen-output check
+  made in between sees nothing frozen. In `src/wallet/wallet_rpc_server.cpp`
+  the transfer and freeze handlers refuse to run in that state, but
+  `on_relay_tx`, `on_submit_transfer` and `on_submit_multisig` do not call
+  `CHECK_IF_BACKGROUND_SYNCING`
+  (`git grep -n CHECK_IF_BACKGROUND_SYNCING src/wallet/wallet_rpc_server.cpp`).
+  The first two can therefore reach `commit_tx` with the flags gone; the third
+  cannot, because multisig wallets cannot enable background sync
+  (`validate_background_cache_password_usage` in `wallet2.cpp`).
 
 **Refresh** is traced step by step in `flows.md` §3. The load-bearing summary:
 the wallet recomputes every block id from the blob and chains `prev_id`, but
