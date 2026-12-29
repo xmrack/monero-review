@@ -105,6 +105,15 @@ store, relay or ban, and whether the per-command caps
 `cryptonote_connection_context::get_max_bytes`) still cover the changed
 message. A new field in a NOTIFY or REQUEST struct is a new attacker input.
 
+Tx relay v2 adds a request scheduler. Peers announce transaction hashes with
+`NOTIFY_TX_POOL_HASH`, and `request_manager`
+(`src/cryptonote_protocol/request_manager.{h,cpp}`) tracks queued and
+in-flight hashes per connection, decides which connection is asked, times out
+requests and picks peers to drop. Its callers in
+`cryptonote_protocol_handler.inl` are `handle_notify_tx_pool_hash`,
+`check_tx_request_queue` and `set_sync_state`; a sync-state change cancels the
+connection's requests through the last.
+
 ## rpc-surface
 
 Look at `core_rpc_server.cpp` and the `MAP_URI_AUTO_*` / `MAP_JON_RPC_*`
@@ -268,7 +277,9 @@ widens what untrusted pull requests can do with the project's secrets.
 
 Look at `tx_memory_pool::add_tx` and its eviction, `have_tx_keyimges_as_spent`,
 the `relay_method` states, and Dandelion++ in `levin_notify.cpp` (stem
-routing, the embargo timer, `CRYPTONOTE_DANDELIONPP_*`).
+routing, the embargo timer, `CRYPTONOTE_DANDELIONPP_*`). For announced
+transactions, look at `request_manager` too (see "p2p-levin"): ask whether a
+peer can announce a hash and then stall or cancel its request.
 
 Ask whether the pool can hold two transactions spending one key image, keep a
 transaction the chain has made invalid, or be pushed to evict honest ones.
@@ -301,7 +312,9 @@ wallet builds a transaction the pool rejects or that stands out by its fee.
 
 Look at `peerlist_manager` (white, gray and anchor lists),
 `block_host` and `is_host_blocked`, `is_remote_host_allowed`,
-`get_seed_nodes`, and connection limits in `net_node.inl`.
+`get_seed_nodes`, and connection limits in `net_node.inl`. `request_manager`
+(see "p2p-levin") also drops peers, for missing too many transaction request
+rounds: ask whether a peer can stall or cancel requests and evade that scoring.
 
 Ask whether one attacker can fill the lists or every outgoing slot, avoid a
 ban (a different port, IPv6 neighbours, a subnet), or get honest peers banned.
