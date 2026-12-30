@@ -447,10 +447,16 @@ member, exposed verbatim by `getPassword()`, never wiped. `loadUnsignedTx`
 returns a heap pointer the API gives no disposal method for. `use_ssl` is
 forwarded and then never read.
 
-**`checkBackgroundSync()`** guards every call site found by
-`grep -n 'checkBackgroundSync(' src/wallet/api/wallet.cpp` — every operation that needs
-spend keys or would corrupt the background cache. A new spend-adjacent method
-needs it.
+**`checkBackgroundSync()`** guards the call sites found by
+`grep -n 'checkBackgroundSync(' src/wallet/api/wallet.cpp`. It is meant for
+operations that need spend keys or would corrupt the background cache, but
+**not every one has it**: `WalletImpl::store` needs the guard and lacks it
+(compare the grep with its body). With a non-empty path it reaches
+`wallet2::store_to`, which rewrites the keys file from the in-memory account
+and deletes the old one. While background syncing with the reused wallet
+password, that account has no spend key (`wallet2::start_background_sync` in
+`src/wallet/wallet2.cpp`). A new method that is spend-adjacent or rewrites the
+keys file needs the guard.
 
 ---
 
