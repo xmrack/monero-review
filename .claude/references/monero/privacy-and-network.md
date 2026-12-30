@@ -425,7 +425,15 @@ for public and private zones.
   peers, inbound ones included, by the seed they claim.
 - **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
   full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced non-anchor outbound peer, in every zone. Tor
+  syncing, it drops one synced non-anchor outbound peer. A Tor or I2P zone
+  sees this only when the operator gives an explicit outbound limit: the
+  `--tx-proxy` and `--i2p-sam` limits default to -1 (`src/p2p/net_node.h`) and
+  reach the payload handler raw
+  (`git grep -n 'm_payload_handler.set_max_out_peers' -- src/p2p/net_node.inl`).
+  `t_cryptonote_protocol_handler::set_max_out_peers` takes `unsigned int`, so
+  -1 becomes 4294967295 and the zone never counts as full. The zone's own
+  config still maps -1 to `P2P_DEFAULT_CONNECTIONS_COUNT`
+  (`node_server::set_max_out_peers`). Tor
   and I2P peers never count as syncing. A peer that reports `peer_id` 0 is not
   counted, so one of them keeps the zone below full and stops the drop.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
