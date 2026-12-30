@@ -240,7 +240,17 @@ check, so `2^64-1` pinned an RPC thread, with an unsigned
 
 **Fix today.** The function's first check, before any loop, is
 `CHECK_AND_ASSERT_THROW_MES(grace_blocks <= CRYPTONOTE_REWARD_BLOCKS_WINDOW, ...)`.
-The handler is `core_rpc_server::on_get_base_fee_estimate`.
+Two handlers pass it a caller-supplied count:
+`core_rpc_server::on_get_base_fee_estimate`, and the ZMQ
+`DaemonHandler::handle(const GetFeeEstimate::Request&, ...)` in
+`src/rpc/daemon_handler.cpp` (method `get_dynamic_fee_estimate`, field
+`num_grace_blocks`); list them with
+`git grep -n get_dynamic_base_fee_estimate_2021_scaling -- src/rpc`.
+The ZMQ handler has no bound of its own and relies on the throwing check
+above. Restricted mode does not block the method: it has no entry in
+`src/rpc/zmq_restricted_methods.cpp`
+(`git grep -n get_dynamic_fee_estimate -- src/rpc`). A check only in the
+JSON-RPC handler therefore does not replace the one in `Blockchain`.
 
 **A PR reintroduces this if it** moves that check below work that scales
 with `grace_blocks`; uses a new request field as a loop bound or in
