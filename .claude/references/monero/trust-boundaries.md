@@ -227,6 +227,12 @@ the timing and the transactions the wallet submits. Ask of each value the
 wallet takes: what does it do if the node lies? Fetched transactions are not
 all authenticated by hash: for a pruned v1 entry, `get_pruned_tx`
 (`wallet2.cpp`, "for v1, we trust the daemon") takes the hash from the reply.
+The proof checks do not accept that: `wallet2::get_tx_for_proof` requests a
+pruned v1 transaction again with `prune = false` and compares the computed
+hash, and `wallet2::check_reserve_proof` calls it for pruned v1 entries.
+`read_pool_txs` and `import_key_images` use the `get_pruned_tx` result without
+a refetch. List the callers with
+`git grep -n -w get_pruned_tx -- src/wallet/wallet2.cpp`.
 
 The threat model that matters: a user runs a GUI wallet or `wallet-rpc` against
 a public remote node. Anything the node can say that corrupts wallet memory,
