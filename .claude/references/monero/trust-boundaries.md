@@ -243,6 +243,23 @@ fingerprint or a CA file authenticates the node only when SSL support is
 `enabled`. Giving one on the wallet's command line sets that, unless
 `--daemon-ssl` is given too.
 
+The other ways to set a daemon do not enable it:
+
+- **Wallet RPC `set_daemon`** (`wallet_rpc_server::on_set_daemon`).
+  `ssl_support` defaults to `autodetect` (`COMMAND_RPC_SET_DAEMON` in
+  `wallet_rpc_server_commands_defs.h`) and overwrites the enabled mode even
+  when the request carries `ssl_ca_file` or `ssl_allowed_fingerprints`. The
+  pin is not enforced (`ssl_options_t::configure` in `net_ssl.cpp`) unless
+  the caller also sends `ssl_support` as `enabled`.
+- **The CLI `set_daemon` command** (`simple_wallet::set_daemon` in
+  `simplewallet.cpp`) always uses `autodetect` and takes no certificate
+  options.
+- **`WalletImpl::doInit`** (`src/wallet/api/wallet.cpp`) uses `autodetect`
+  with no pin.
+
+The last two never call `has_strong_verification`
+(`git grep -n has_strong_verification -- src contrib`).
+
 `--trusted-daemon` (assumed by `make_basic` when the address is `localhost`,
 `*.localhost` or a loopback literal, via `tools::is_local_address`) enables
 mining, `rescan_spent`, spent checks on key-image import and
