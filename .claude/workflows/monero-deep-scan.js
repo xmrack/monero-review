@@ -2799,11 +2799,8 @@ mergeGroups = findings.filter((f) => f.merged).map((f) => ({
 fixedOnMaster.sort((x, y) => sevRank(x.severity) - sevRank(y.severity))
 fixedOnMaster.forEach((f, i) => { f.id = 'M' + (i + 1) })
 
-// The change's own findings come first, then the ones older than it. A CRITICAL
-// or HIGH leads whoever wrote it: it is a live bug.
-const isAside = (f) => f.provenance === 'pre-existing' && sevRank(f.severity) > sevRank('HIGH')
-findings.sort((x, y) => isAside(x) - isAside(y) ||
-                        sevRank(x.severity) - sevRank(y.severity) ||
+// Most severe first, whether the change made the finding or it is older.
+findings.sort((x, y) => sevRank(x.severity) - sevRank(y.severity) ||
                         CONFIDENCES.indexOf(x.confidence) - CONFIDENCES.indexOf(y.confidence))
 findings.forEach((f, i) => { f.id = 'F' + (i + 1) })
 
@@ -2933,9 +2930,9 @@ return {
     '`sites`, and four blocks: `defect`, `impact` with `needs`, `fix`, and',
     '`cameFrom`. There is no field for anything else.',
     '',
-    'THE REPORT IS ABOUT THIS CHANGE. The findings come with its own first and the',
-    'older ones below HIGH after them: keep that order. `result` and `summary` lead',
-    'with what the change did, and an older finding below HIGH gets a clause at most.',
+    'THE REPORT IS ABOUT THIS CHANGE. `result` and `summary` lead with what the',
+    'change did, and an older finding below HIGH gets a clause at most. The findings',
+    'come most severe first, new and older together: keep that order.',
     '',
     'EVERY FINDING CARRIES A `provenance`, settled by the panel and not by its',
     'proposer, and the report carries it as the finding\'s `provenance`:',

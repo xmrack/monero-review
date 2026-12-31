@@ -9,10 +9,9 @@ This spec gives the structure; that file gives the prose. A report that
 follows this spec in 1,800 words (standard) or 3,000 words (deep) of hedged
 passive voice has failed. A deep review buys more agents, not more words.
 
-**The report is about this pull request.** The findings come with its own first
-and the older ones below HIGH after them: keep that order. `result` and `summary`
-lead with what the change did, and an older finding below HIGH gets a clause at
-most.
+**The report is about this pull request.** `result` and `summary` lead with what
+the change did, and an older finding below HIGH gets a clause at most. The
+findings come most severe first, new and older together: keep that order.
 
 Everything below follows the reader's three questions (is something wrong,
 where is it, what do I change). Evidence comes after the answer, never before

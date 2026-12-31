@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* How .claude/workflows/monero-deep-scan.js reports findings older than the pull
-   request, run with stand-in agents: every confirmed one is reported, below HIGH
-   after the pull request's own, and the stamp's counts add up.
+   request, run with stand-in agents: every confirmed one is reported, in order of
+   severity with the pull request's own, and the stamp's counts add up.
 
        node scripts/test_older_findings.js
 
@@ -92,11 +92,10 @@ async function main() {
       check(at + n, label ? f && f.provenance === label : !f && out.refuted.some((r) => r.candidate.title === n), f && f.provenance)
     }
     const order = out.findings.map((f) => f.severity + ' ' + (f.provenance === OLD ? 'old' : 'new'))
-    const severe = order.filter((x) => /^(CRITICAL|HIGH)/.test(x)).length
-    const rest = order.slice(severe).map((x) => x.split(' ')[1])
-    check(at + 'CRITICAL and HIGH lead', order[0] === 'CRITICAL old' && order.slice(0, severe).every((x) => /^(CRITICAL|HIGH)/.test(x)), order)
-    check(at + 'then its own before older ones', rest.includes('new') && rest.lastIndexOf('new') < rest.indexOf('old'), order)
-    check(at + 'and by severity in each', order.slice(severe).join() === 'MEDIUM new,MEDIUM new,LOW new,LOW new,MEDIUM old,LOW old,LOW old,LOW old', order)
+    const ranks = order.map((x) => ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].indexOf(x.split(' ')[0]))
+    check(at + 'most severe first', ranks.every((r, i) => r >= 0 && (i === 0 || ranks[i - 1] <= r)), order)
+    check(at + 'an older MEDIUM before a new LOW', order.includes('MEDIUM old') && order.includes('LOW new') &&
+      order.lastIndexOf('MEDIUM old') < order.indexOf('LOW new'), order)
     check(at + 'ids follow the order', out.findings.every((f, i) => f.id === 'F' + (i + 1)))
     check(at + 'candidates add up', c.confirmed + out.refuted.length + c.candidatesUnverified === c.candidatesDistinct, c)
     check(at + 'findings add up', c.published + c.fixedOnMaster + c.merged === c.confirmed && c.published === out.findings.length, c)

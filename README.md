@@ -34,9 +34,9 @@ Run locally, leaves the result in `reviews/`:
 | `DEEP=1 ./review-local.sh` | deep, locally |
 | `TESTS=1 ./review-local.sh` | also build the head with ASan+UBSan and run its unit tests offline (needs docker; `TESTS=core` adds the consensus suite) |
 
-A review is about what the pull request did, and its own findings come first. An
-older weakness met on the way is reported after them, marked as not introduced by
-the pull request. An older CRITICAL or HIGH is filed privately.
+A review is about what the pull request did. An older weakness met on the way is
+reported too, marked as not introduced by the pull request. Findings are listed
+by severity, new and older together. An older CRITICAL or HIGH is filed privately.
 
 When the PR is merged, every confirmed finding is also read against upstream
 master and the branch it merged into. Ones a later commit fixed on both move to
