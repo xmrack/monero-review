@@ -79,6 +79,25 @@ Trace the field through all three.
   exactly `fcmp_pp_proof_len` bytes, and `membership_proof_len` throws on an
   input or layer count out of range.
 
+## The unprunable-summary parser fails on a stored transaction
+
+**Claim:** `get_transaction_unprunable_summary`
+(`src/cryptonote_basic/cryptonote_format_utils.cpp`) rejects a transaction
+that is already in the database, because it knows fewer formats than consensus
+accepts.
+
+**Why it fails:** the two sets of formats match on master.
+
+- RCT types: it accepts the same ones as the consensus serializer,
+  `serialize_rctsig_base` in `src/ringct/rctTypes.h`: 0 to
+  `RCTTypeBulletproofPlus`.
+- Output types: `check_output_types` (`cryptonote_format_utils.cpp`), which
+  `Blockchain::check_tx_outputs` calls, admits only the two that the summary
+  parser knows.
+
+**Still real when** a format passes both `serialize_rctsig_base` and
+`check_output_types` but not the summary parser. Name that format.
+
 ## The config option defaults to off
 
 **Claim killed too early:** "non-default, so LOW". Off by default is not the
