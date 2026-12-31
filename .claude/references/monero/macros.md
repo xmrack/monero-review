@@ -5,7 +5,7 @@ this", "this cannot throw" or "this field is validated". Macros generate most
 serialization, dispatch, comparison and error-exit code. Grep finds neither
 the generated names nor the hidden exits.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 ---
 
@@ -19,8 +19,9 @@ Swapping one macro for its neighbour looks like style and changes behaviour.
   entries, so this line or a written `if (m_restricted)` is the whole gate.
 - **`CHECK_FFI_RES` has two definitions.** In `tower_cycle.cpp` it takes no
   argument and reads a local named `r`. In `fcmp_pp_types.cpp` it takes the
-  result, and **it evaluates that argument again when the check fails**. Some
-  callers pass the FFI call itself, so a failing call runs twice.
+  result, and **it evaluates that argument twice more when the check fails**,
+  for the log and for the throw. Some callers pass the FFI call itself, so a
+  failing call runs three times.
 - **`KV_SERIALIZE` and `GET_FROM_JSON_OBJECT`.** Epee's macro ignores a
   missing key. The ZMQ macro (`json_object.h`) throws `MISSING_KEY`.
 - **`KV_SERIALIZE` and `KV_SERIALIZE_OPT`.** The second also changes the
@@ -153,7 +154,8 @@ of its serializers.** `json_object.cpp` is a fifth place to look, for ZMQ.
 | `BEGIN_RPC_MESSAGE_CLASS`, `_REQUEST`, `_RESPONSE` | `src/rpc/daemon_messages.h` | the ZMQ `Request` and `Response` classes |
 
 - **A URI or JSON-RPC method name appears once on the server side**, in the
-  table. Grepping for the handler does not find it.
+  table. To find it, grep for the handler in the `.h`. The `.cpp` does not
+  have the name.
 - **On the daemon, the `_IF` suffix is the restricted-mode gate for a whole
   method.** Dropping `_IF(..., !m_restricted)` from a line exposes the method.
 - **`MAP_URI_AUTO_BIN2` and plain `MAP_JON_RPC` have no `_IF` form.** Every
@@ -161,8 +163,10 @@ of its serializers.** `json_object.cpp` is a fifth place to look, for ZMQ.
   handler: `m_restricted && ctx`.
 - **`MAP_URI_AUTO_BIN2` parses with no `limits_t`.** The Levin adapters and
   the HTTP client pass one.
-- The first matching entry wins. A later entry with the same name is dead
-  code, and it compiles without a warning.
+- The first entry whose name **and condition** match wins. After an ungated
+  entry, a second one with the same name is dead code. After an `_IF(...,
+  !m_restricted)` entry, an ungated second one is live in restricted mode and
+  exposes the method. Neither gives a warning.
 - `node_server`'s map runs `is_filtered_command` first, then the P2P commands,
   then the protocol handler's map. The filter therefore covers both maps.
 - **An unknown Levin notify is logged and ignored.** The peer stays connected.
@@ -298,6 +302,6 @@ g++ -E -P -I contrib/epee/include -I src -I external -I external/easylogging++ \
     src/rpc/core_rpc_server_commands_defs.h | grep -o '[^;{]*grace_blocks[^;}]*'
 ```
 
-Keep all four `-I` paths. Without one, `g++` stops at the first missing header
-and the pipe shows nothing, which looks like "no match". If the output is
-empty, run it once without the `grep` and look for `fatal error`.
+Keep the `-I` paths, and install the Boost headers. When a header is missing,
+`g++` stops and the pipe shows nothing, which looks like "no match". If the
+output is empty, run it once without the `grep` and look for `fatal error`.

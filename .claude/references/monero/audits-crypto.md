@@ -2,7 +2,7 @@
 
 > Nothing in this resource is intended to express any opinions for any audit firms. Please review their source documents for their own words. Summaries here may not fully cover the nuances of their opinions and observations.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 What past audits and papers require of the cryptography on master, where each
 obligation is met, and which findings are already fixed. It covers key images,
@@ -11,12 +11,15 @@ Contracts of single functions are in `subsystems-crypto.md`. FCMP++ and Carrot
 are in `audits-fcmp-carrot.md`. Severities are the ones each source gave.
 
 **No unit test catches a change made to a prover and its verifier together.**
-The tests build a proof and verify it with the same code. The one exception is
-`tx1_preconditions` in `tests/unit_tests/verRctNonSemanticsSimple.cpp`, which
-verifies a mainnet transaction with a CLSAG and a Bulletproof+. The older
-transactions in `tests/data/txs` are only parsed. A changed transcript,
-generator or hash in the Bulletproof, MLSAG or Borromean code therefore passes
-every test and splits the chain on old blocks. Ask for a proof from the chain.
+The tests build a proof and verify it with the same code. For RingCT the one
+exception is `tx1_preconditions` in
+`tests/unit_tests/verRctNonSemanticsSimple.cpp`, which verifies a mainnet
+transaction with a CLSAG and a Bulletproof+. Plain and CryptoNote ring
+signatures have fixed vectors in `tests/crypto/tests.txt`, and `fcmp_pp.cpp`
+verifies stored FCMP++ proofs. The older transactions in `tests/data/txs` are
+only parsed. A changed transcript, generator or hash in the Bulletproof, MLSAG
+or Borromean code therefore passes every test and splits the chain on old
+blocks. Ask for a proof from the chain.
 
 ---
 
@@ -86,9 +89,11 @@ caller outside consensus that relies on unique bytes.
   order, without the same change in `CLSAG_Gen`, `verRctCLSAGSimple` and
   `multisig::signing::CLSAG_context_t`;
 - hashes `C` in place of `C_nonzero`, or `8*D` in place of `sig.D`;
-- changes the `INV_EIGHT` step for `D` on one signing side only. The sides are
-  `CLSAG_Gen` and `multisig_tx_builder_ringct.cpp`, and a hardware device
-  receives `sig.D` through `clsag_hash`;
+- changes the `INV_EIGHT` step for `D` in one place only. The places are
+  `CLSAG_Gen`, `multisig_tx_builder_ringct.cpp` and `CLSAG_context_t::init`. A
+  Ledger returns the unscaled `D` from `clsag_prepare`, and sees `sig.D` only
+  through `mu_P` and `mu_C` in `clsag_sign`. A Trezor returns the finished
+  CLSAG, `D` included;
 - removes the identity checks on `I` and `8*D`, `sc_check`, or the check for a
   zero round challenge;
 - takes `I` from anything but `vin`.
@@ -117,8 +122,9 @@ marked withdrawn. A PR that builds on it has no security proof.
 
 ## 3. Range proofs and multi-exponentiation
 
-Two verifiers are live: `bulletproof_VERIFY` for historical transactions and
-`bulletproof_plus_VERIFY` for new ones. They share `src/ringct/multiexp.cc`.
+Three verifiers are live: `verRange` (Borromean) and `bulletproof_VERIFY` for
+historical transactions, and `bulletproof_plus_VERIFY` for new ones. The two
+Bulletproof verifiers share `src/ringct/multiexp.cc`.
 
 ### 3.1 Findings, and where each is handled now
 
@@ -240,8 +246,9 @@ bits.
   adds two independent images.
 - `ge_fromfe_frombytes_vartime` does not mask bit 255 of its input. The
   Research Lab note on this function says the load is `fe_frombytes` from
-  ref10, but that function masks the bit. Do not "fix" the load: every key
-  image and generator would change.
+  ref10, but that function masks the bit. Do not "fix" the load: about half of
+  all key images and Bulletproof generators would change, those whose hash has
+  bit 255 set. A test on one or two can pass by luck.
 - A footnote in MRL-0005 says that in practice `Hp(P)` is `Keccak(P)*G`. That
   has a known discrete log and would reveal the signer. The code does not do
   it.

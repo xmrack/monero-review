@@ -11,7 +11,7 @@ deanonymises the user directly.
 with different threat models, and a finding real in one is often unreachable
 in another. Always name the one you mean.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 No FCMP++ or Carrot code is in the wallet on master:
 `grep -rli 'fcmp\|carrot' src/wallet src/simplewallet src/device` finds
@@ -181,11 +181,12 @@ The known hits:
 - The `get_transaction_pool_hashes.bin` and `get_txpool_backlog` sites pass no
   status.
 
-Three paths lie outside that grep. `node_rpc_proxy.cpp` returns raw
-`res.status` as its error string. `interpret_rpc_response` in
-`simplewallet.cpp` hands raw status to the console. `WalletImpl` passes
-`wallet_rpc_error::to_string()`, request field included, to `setStatusError`
-in its two transaction builders.
+Three paths lie outside that grep. `interpret_rpc_response` in
+`simplewallet.cpp` hands raw status to the console. `node_rpc_proxy.cpp`
+returns raw `res.status` as its error string; its callers in `wallet2.cpp`
+filter or drop it, and a new caller must too. `WalletImpl` passes
+`wallet_rpc_error::to_string()` to `setStatusError` in its two transaction
+builders. That text is already filtered, but includes the request field.
 
 ### Traps
 
@@ -215,9 +216,10 @@ in its two transaction builders.
 - **`NodeRPCProxy` can serve stale values.** Height and `get_info` data last
   30 seconds, and the fee estimate lasts one height. Version, hard-fork and
   earliest-height data last until `invalidate()`.
-- **Three paths write a ring, and the last write wins.** `get_outs` writes
-  before the user confirms, `commit_tx` before relay, and `process_outgoing`
-  for each mined transaction that spends a wallet key image.
+- **Three automatic paths write a ring, and the last write wins.** `get_outs`
+  writes before the user confirms, `commit_tx` before relay, and
+  `process_outgoing` for each mined transaction that spends a wallet key
+  image. The user can also write one with `set_ring` (CLI and Wallet API).
 - **A ring outlives a failed relay.** `commit_tx` records it first, so a
   rebuild reuses the ring the daemon has already seen.
 - **A reorg does not clean the ringdb.** If the output's global index moves,
@@ -233,8 +235,10 @@ This is the check on transactions that came from outside.
 `trust-boundaries.md` §6 lists its callers.
 
 - **The pending-tx checks compare against `m_transfers`**, the account keys
-  and each other. They cover inputs, key images, ring offsets, outputs and
-  change.
+  and each other. They always cover the construction data's inputs, amounts
+  and change. Outputs are recomputed only when `redacted` is false. Key images
+  and ring offsets are compared only with `expect_imported_key_images` or a
+  key-image resolver. Read the arguments at each call.
 - **On a cold wallet that is consistency, not truth.** `sign_tx` first loads
   the transfers from the same unsigned set, and `import_outputs` sets their
   `m_mask` to a placeholder the check skips. A false input amount or mask

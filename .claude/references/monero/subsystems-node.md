@@ -10,7 +10,7 @@ across subsystems and the numeric limits on each path.
 has macro expansions. `privacy-and-network.md` has relay, zones and peer
 selection. `subsystems-wallet.md` and `subsystems-crypto.md` cover the rest.
 
-Checked against master `e76db0053` (2026-12-29). Claims cite a file and a
+Checked against master `a9f6afe1d` (2026-12-30). Claims cite a file and a
 symbol, not a line number.
 
 ---
@@ -146,8 +146,9 @@ The macros are in `macros.md`.
   variant, so `txin_to_script` and `txout_to_script` are both `0x0`.
 - `txout_target_v` tag `0x1` is `txout_to_carrot_v1` on master. It parses, and
   `check_output_types` rejects it at every fork version.
-- **A container of integers wider than one byte is written as varints**
-  (`use_container_varint`). Changing an element type can change the format.
+- **A container of unsigned integers wider than one byte is written as
+  varints** (`use_container_varint`). Signed ones are fixed width. Changing an
+  element type can change the format.
 - `std::list` is not serializable, although `serialization.h` includes it.
 - `begin_array()` emits no count. `begin_array(cnt)` does.
 
@@ -158,8 +159,9 @@ The macros are in `macros.md`.
 **What is consensus here.** The `BEGIN_SERIALIZE` bodies, `VARIANT_TAG`
 values, tx and block hashing, `get_block_longhash`, `get_block_reward`,
 `check_hash`, `next_difficulty` and `HardFork`. `miner.cpp` is node-local.
-`account.cpp` and `generate_key_image_helper` are wallet code. Master has no
-FCMP++ or Carrot node code: see `subsystems-fcmp-carrot.md`, "On master".
+`account.cpp` and `generate_key_image_helper` are wallet code. On master no
+consensus check runs FCMP++ or Carrot code, but the code is built and some of
+it runs: see `subsystems-fcmp-carrot.md`, "On master".
 
 **Parsing a transaction.**
 
@@ -300,9 +302,10 @@ blocks are stored.
 
 **Traps.**
 
-- **`handle_alternative_block` does not check inputs.** It runs
+- **`handle_alternative_block` does not require valid inputs.** It runs
   `ver_non_input_consensus` over the supplement and stores its transactions in
-  the pool. Inputs are checked when the alt chain is applied.
+  the pool. `add_tx` checks their inputs, but accepts a failure because the
+  relay method is `block`. Inputs must pass when the alt chain is applied.
 - **A consensus check in the slow branch of `fast_check` does not run during
   sync** for compiled-in heights. `flows.md` §1 lists what that branch skips.
 - **`m_blocks_hash_check` can be emptied** once the chain is well past it.
@@ -327,11 +330,14 @@ reads on the writer thread, the resize barrier and its deadlocks are in
 **Schema.**
 
 - **`VERSION` in `db_lmdb.cpp` is higher under `ENABLE_FCMP_INTEGRATION`**, a
-  CMake option that is off by default. The tree tables and `migrate_5_7` exist
-  only in that build. A report about them does not affect a release.
-- **Most tables use a dummy key.** The key is `zerokval`, and the logical key
-  is the first field of the data. The comment above `LMDB_BLOCKS` lists the
-  exceptions.
+  CMake option that is off by default. The tree tables are opened, and
+  `migrate_5_7` is called, only in that build. A report about them does not
+  affect a release.
+- **Five tables use a dummy key**: `block_info`, `block_heights`,
+  `tx_indices`, `output_txs` and `spent_keys` (and `leaves` in FCMP++ builds).
+  The key is `zerokval`, and the logical key is the first field of the data.
+  The others use a real key. The comment above `LMDB_BLOCKS` names only some
+  of the exceptions.
 - **`output_amounts` holds two record sizes.** Amount 0 stores an `outkey`
   with a commitment. Other amounts store the shorter `pre_rct_outkey`, and
   readers compute the commitment. Casting every record to `outkey` is safe
@@ -348,7 +354,8 @@ reads on the writer thread, the resize barrier and its deadlocks are in
 **Transactions.**
 
 - **`batch_start()` returns false when a batch is active.** It does not throw.
-  Block preparation waits on it with the locks released.
+  Block preparation waits on it with the pool and blockchain locks released.
+  `m_incoming_tx_lock` stays held.
 - **`do_resize` can return without resizing.** With under 1 GiB free it logs
   an error and returns, and the caller is not told.
 - **`LockedTXN` aborts in its destructor.** An early return before `commit()`
@@ -432,8 +439,9 @@ Lowering a cap makes new nodes drop old ones that still send the old size.
 - The rules for `m_sync_lock` and `m_check_span_queue_mutex` are in
   `errors-and-concurrency.md`.
 
-**Transaction requests** (`request_manager`, `txrequestqueue.h`). A peer that
-advertises `P2P_SUPPORT_FLAG_TX_RELAY_V2` is sent hashes and asks for bodies.
+**Transaction requests** (`request_manager`, `txrequestqueue.h`). A public
+peer that advertises `P2P_SUPPORT_FLAG_TX_RELAY_V2` is sent the hashes of
+fluffed transactions and asks for the bodies. Stems still go out in full.
 `privacy-and-network.md`, "Tx relay v2", has the rules that keep a private
 transaction hidden there.
 
@@ -449,8 +457,9 @@ transaction hidden there.
 - **A timeout is scored per round, not per hash.** The peer is dropped after
   too many missed rounds, without a host fail. That is deliberate: a comment
   in `check_tx_request_queue` says honest slow peers were being banned.
-- Both queues are bounded: per peer by count, and in time by
-  `P2P_QUEUED_REQUEST_TIMEOUT`.
+- Waiting and in-flight requests are both capped per peer by count. A waiting
+  one expires after `P2P_QUEUED_REQUEST_TIMEOUT` (1 hour), an in-flight one
+  after `P2P_DEFAULT_REQUEST_TIMEOUT` (30 seconds).
 
 **Block spans** (`block_queue`).
 
@@ -489,10 +498,12 @@ transaction hidden there.
   has its own `levin::notify`.
 - `NOTIFY_NEW_BLOCK` is converted to a fluffy block and handed to that
   handler. Do not look for a second implementation.
-- **`make_pool_supplement_from_block_entry` is the only parser of block
-  transactions** (`block_entry_utils.h`). It checks count, membership and
-  pruning permission. A caller that passes `allow_pruned = true` must have
-  checked `pruned` first.
+- **`make_pool_supplement_from_block_entry` is the only parser whose block
+  transactions are validated and stored** (`block_entry_utils.h`). It checks
+  count, membership and pruning permission.
+  `Blockchain::prepare_handle_incoming_blocks` parses the same blobs earlier,
+  without these checks, only to pre-fetch ring members. A caller that passes
+  `allow_pruned = true` must have checked `pruned` first.
 
 ---
 

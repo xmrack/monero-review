@@ -3,23 +3,24 @@
 How a search misleads you here, the recipes that beat a plain grep, and the
 names and locations that suggest the wrong thing.
 
-Every recipe was run on master `e76db0053` (2026-12-29). Paths are relative to
+Every recipe was run on master `a9f6afe1d` (2026-12-30). Paths are relative to
 the Monero checkout root. The patterns are ripgrep syntax.
 
 ## Before you grep
 
 1. **`.inl` files are implementations.** `src/p2p/net_node.inl` and
-   `src/cryptonote_protocol/cryptonote_protocol_handler.inl` hold the whole
-   P2P node and the whole protocol handler. A search limited to `*.cpp` and
-   `*.h` misses the two most exposed files in the daemon.
+   `src/cryptonote_protocol/cryptonote_protocol_handler.inl` hold most of the
+   P2P node and the protocol handler. `net_node.cpp` has the proxy connects
+   and `is_filtered_command`. A search limited to `*.cpp` and `*.h` misses the
+   two most exposed files in the daemon.
 2. **Generated code does not exist as text.** Macros produce the RPC and Levin
-   dispatch functions, `operator==` on key types, and the KV `load` and
-   `store`. A grep for those names finds no definition. `macros.md` says which
-   macro to search for instead.
-3. **`git grep` cannot see inside submodules.** Use `rg`, or
-   `rtool git external/<name> grep`. `src/fcmp_pp/fcmp_pp_rust` is only a C
-   shim: the verifier is in monero-oxide, under `rust-deps/` when the run
-   fetched it.
+   dispatch functions, `operator==` on the `crypto::` key types, and most KV
+   `load` and `store` functions. A grep for those names finds no definition.
+   `macros.md` says which macro to search for instead.
+3. **`git grep` skips submodules** unless you pass `--recurse-submodules`. Or
+   use `rg`, or `rtool git external/<name> grep`. `src/fcmp_pp/fcmp_pp_rust`
+   is only a C shim: the verifier is in monero-oxide, under `rust-deps/` when
+   the run fetched it.
 4. **The verdict flag is misspelled.** It is `m_verifivation_failed`, next to
    `m_verifivation_impossible`. The correct spelling matches nothing.
 
@@ -59,9 +60,12 @@ enforced in `levin_protocol_handler_async.h`.
 ```
 rg -n 'BEGIN_SERIALIZE(_OBJECT)?(_FN)?\(' src
 rg -n 'member_do_serialize\(|bool do_serialize' src
+rg -n 'serialize_rctsig_|serialize_base\(|deserialize_vin\(|void serialize\(Archive' src
 ```
-The first misses hand-written serializers, which the second finds. Examples
-are the `tx_extra` padding and merge-mining tags.
+The first misses hand-written serializers. The second finds those named
+`do_serialize` or `member_do_serialize`, such as the `tx_extra` padding and
+merge-mining tags. The third finds the transaction and RingCT parsers, and the
+boost ones.
 
 **The byte that selects each variant type:**
 ```
@@ -84,10 +88,12 @@ limit regimes on one parser", says what still bounds it.
 **Fork gates:**
 ```
 rg -n 'HF_VERSION_|hf_version|get_current_hard_fork_version|get_ideal_version|RX_BLOCK_VERSION' <dir>
+rg -n 'version\s*(<|>|<=|>=|==)\s*[0-9]|use_fork_rules\(' <dir>
 ```
-`RX_BLOCK_VERSION` is a bare `#define` in `src/crypto/hash-def.h`, not in
-`cryptonote_config.h`. A search for `HF_VERSION_` alone misses every RandomX
-gate.
+The second finds gates written as a number, as in `get_min_block_weight`. It
+also prints transaction-version checks. `RX_BLOCK_VERSION` is a bare `#define`
+in `src/crypto/hash-def.h`, not in `cryptonote_config.h`. A search for
+`HF_VERSION_` alone misses every RandomX gate.
 
 **Every request a wallet sends to the daemon:**
 ```
@@ -104,13 +110,13 @@ rg -n 'm_restricted' src/rpc/core_rpc_server.cpp
 rg -n 'm_restricted|CHECK_IF_RESTRICTED_BACKGROUND_SYNCING|PRE_VALIDATE_BACKGROUND_SYNC' src/wallet/wallet_rpc_server.cpp
 ```
 The daemon hides methods in the table and trims others in the handler. The
-wallet RPC has no table: a handler without one of those checks is open in
-restricted mode. `CHECK_IF_BACKGROUND_SYNCING()` is not one of them, although
-the name is close.
+wallet RPC table has no restricted entries: a handler without one of those
+checks is open in restricted mode. `CHECK_IF_BACKGROUND_SYNCING()` is not one
+of them, although the name is close.
 
 **Functions of a very large file, in order:**
 ```
-rg -n '^[^ /#].*\bBlockchain::~?\w+\(' src/cryptonote_core/blockchain.cpp
+rg -n '^([^ /#].*)?\bBlockchain::~?\w+\(' src/cryptonote_core/blockchain.cpp
 ```
 The same works with `BlockchainLMDB::` in `db_lmdb.cpp` and `wallet2::` in
 `wallet2.cpp`.
@@ -120,7 +126,7 @@ The same works with `BlockchainLMDB::` in `db_lmdb.cpp` and `wallet2::` in
 | looking for | it is in |
 |---|---|
 | the P2P node and handler instantiation | `src/rpc/instantiations.cpp` |
-| the RingCT consensus deserializer | `serialize_rctsig_base` and `serialize_rctsig_prunable` in `src/ringct/rctTypes.h`, **not** a `BEGIN_SERIALIZE_OBJECT` block in that file |
+| the RingCT consensus deserializer | `serialize_rctsig_base` and `serialize_rctsig_prunable` in `src/ringct/rctTypes.h`, **not** the `BEGIN_SERIALIZE_OBJECT` blocks of `rctSigBase`, `rctSigPrunable`, `rctSig`, `mgSig` or `clsag`. They do call the blocks of `BulletproofPlus`, `Bulletproof` and `rangeSig`, and of `ecdhTuple` for the older types |
 | alternative chains | the LMDB `alt_blocks` table. There is no in-memory map |
 | the RPC URI table | `src/rpc/core_rpc_server.h`, not the `.cpp` |
 | the wallet cache types | `src/wallet/wallet2_basic/wallet2_types.h`. Their serializers are in two other files there: `wallet2_serialization.h` and `wallet2_boost_serialization.h` |

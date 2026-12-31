@@ -6,7 +6,7 @@ Who can observe a Monero user, how much each observer gains today, and which
 code limits it. Read the `privacy` section of `lenses.md` and the adversary
 table in `trust-boundaries.md` first.
 
-Checked against master `e76db0053` (2026-12-29). When the tree disagrees, the
+Checked against master `a9f6afe1d` (2026-12-30). When the tree disagrees, the
 tree wins. Paper numbers are the authors' own and describe the release they
 studied. Where master differs, this file says so.
 
@@ -52,8 +52,8 @@ a chosen chain within proof of work.
 - **Reachable node** (Shi et al., NDSS 2025): 1,020 IPs, a few minutes. They
   flood the gray list through timed-sync responses and the white list through
   inbound handshakes. A "connection reset" then makes the victim drop honest
-  peers over conflicting double spends. Master no longer drops a peer for a
-  double spend (section 3).
+  peers over conflicting double spends. Master no longer drops a peer when the
+  conflict is with a transaction in the pool (section 3).
 - **Unreachable node** (Shi et al., CCS 2026, "Nyx"): all 12 outbound slots in
   about 27 minutes in a 1,200-node emulation, with no reset. It poisons
   reachable nodes' lists and waits for `update_sync_search` to rotate peers.
@@ -138,9 +138,10 @@ relays. The attack has three steps:
 6. **Sanity floor.** `tx_sanity_check` wants at least 80% unique indices and a
    median index at least 60% of the way up. It catches a daemon that skews
    decoys old. It passes everything with 10 or fewer ring members, or below
-   10,000 outputs. The outer `get_outs` overload retries on failure, then
-   unsets the rings and throws. The daemon runs the check only when the sender
-   sets `do_sanity_checks`.
+   10,000 outputs. The outer `get_outs` overload tries three times, unsets the
+   stored rings after each failure, then throws. The daemon runs the check on
+   `/send_raw_transaction` unless the sender sets `do_sanity_checks` to false.
+   It never runs for a ZMQ submission.
 7. **Consensus fixes shape.** `Blockchain::check_tx_inputs` requires one ring
    size per transaction and at least two outputs. That size must be the fork's
    size, unless an input spends a pre-RingCT amount with too few outputs to
@@ -234,11 +235,12 @@ and `handle_notify_new_transactions` in `cryptonote_protocol_handler.inl`.
   `--pad-transactions` rounds transaction messages up to 1,024 bytes.
 - **Public arrivals follow the sender's flag.** `dandelionpp_fluff` makes the
   transaction `fluff`, otherwise it is `stem`. A missing field reads as true.
+  In `add_tx`, a stem that arrives again while held as a stem becomes `fluff`.
 - **Tor and I2P arrivals are always `forward`.** The handler ignores the
   sender's fluff flag there. After a random delay averaging
-  `CRYPTONOTE_FORWARD_DELAY_AVERAGE`, the transaction enters the public zone
-  as a stem. `add_tx` leaves `tvc.m_relay` at `none` for it, so nothing relays
-  it sooner.
+  `CRYPTONOTE_FORWARD_DELAY_AVERAGE`, the transaction enters Dandelion++ on
+  the public zone: a stem, or a fluff in a fluff epoch. `add_tx` leaves
+  `tvc.m_relay` at `none` for it, so nothing relays it sooner.
 - **Tor and I2P transactions flow one way.** A node sends them only on its
   outbound connections, and ignores any that arrive on one.
 - **Hidden services wait for sync.** `is_host_limit` refuses inbound Tor and
@@ -268,11 +270,13 @@ and `handle_notify_new_transactions` in `cryptonote_protocol_handler.inl`.
   unrestricted or in-process caller (`allow_sensitive`). `get_txpool_backlog`
   defaults to broadcast transactions. Miner data always passes
   `include_sensitive` false. In a block template, `include_sensitive` widens
-  the set to `legacy` only, which still excludes stem and local ones.
-- **No disconnect on relayed offences.** `add_tx` sets `m_no_drop_offense` for
-  double spends, low fees, oversize extra and nonzero unlock time. That closes
-  the connection reset. Double spends can still map topology, which was
-  accepted. Invalid proofs or inputs still drop the peer.
+  the set to `legacy` only, which still excludes stem and local ones. Regtest
+  is the exception: it mines stem transactions (`m_mine_stem_txes`).
+- **No disconnect on some relayed offences.** `add_tx` sets
+  `m_no_drop_offense` for a transaction that already timed out of the pool, a
+  conflict with a pool transaction, low fees, oversize extra and nonzero
+  unlock time. Pool conflicts can still map topology, which was accepted.
+  Every other failure drops the peer.
 - **Cross-zone separation.** Off the public zone, `is_filtered_command` allows
   only handshake, timed sync and `NOTIFY_NEW_TRANSACTIONS`, both ways.
   `handle_handshake` tests for self-connection only on the public zone, so a
@@ -298,14 +302,18 @@ send, can reveal a stem it holds. These rules prevent that:
   pads and always echoes the nonce.
 - `tx_memory_pool::get_complement` lists only `fluff` and `block` entries. The
   node's own complement request leaves out sensitive hashes.
-- A stem delivery does not cancel a pending public request. Only a `fluff`
-  delivery calls `remove_request`.
+- A stem delivery does not cancel a pending public request, unless `add_tx`
+  turned it into `fluff`. `remove_request` runs once the transaction is
+  public: a fluff delivery, or a hash already broadcast or in a block.
 
 ### What a PR could break
 
-- Outside embargo expiry and the no-stem-peer fallback, a path relays a
-  `local` or `stem` transaction with the fluff flag. Or it sends one to
-  several peers, or to an inbound peer.
+- On the public zone, a path relays a `local` or `stem` transaction with the
+  fluff flag, or sends one to several peers or to an inbound peer. Four cases
+  are normal: embargo expiry and no available stem peer for both, and for
+  `stem` also a fluff epoch (`CRYPTONOTE_DANDELIONPP_FLUFF_PROBABILITY`, 20%)
+  and a stem that arrives twice. Over Tor and I2P, a local transaction goes to
+  every outbound peer, or to every noise channel.
 - The source-to-stem mapping (`connection_map`), epoch length, fluff
   probability or embargo changes. Each is a protocol parameter, so ask for the
   analysis.
@@ -355,15 +363,21 @@ covers each relay method for public and private zones.
   included. If nothing remains, it retries without the subnet filter.
 - **Stripe filter, public zone only.** It skips an entry whose nonzero
   `pruning_seed` is not on the stripe from `get_next_needed_pruning_stripe`.
-  That function counts connected peers, inbound ones included, by the seed
-  they claim.
+  That function counts connected public peers, inbound ones included, by the
+  seed and the height they claim. Neither is verified.
 - **Final pick.** White candidates are sorted by our own `last_seen`, cut to
-  the newest 20, and picked with a bias to the newest. Gray is uniform.
-- **Churn.** `update_sync_search` runs every 101 s. When outbound slots are
-  full and fewer than `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` peers are
-  syncing, it drops one synced outbound peer. Tor and I2P peers never count as
-  syncing. A peer that reports `peer_id` 0 is not counted, so one of them keeps
-  the zone below full and stops the drop.
+  the newest 20, and picked with a bias to the newest. Gray is uniform. While
+  a pruning stripe is needed, white peers on it go in front in reverse order,
+  so the bias is to the oldest match. An address in `m_used_stripe_peers`
+  overrides the pick.
+- **Churn.** `update_sync_search` runs every 101 s and does nothing until the
+  node is synced. When a zone's outbound slots are full and fewer than
+  `P2P_DEFAULT_SYNC_SEARCH_CONNECTIONS_COUNT` of its peers are syncing, it
+  drops one synced outbound peer that is not an anchor. Tor and I2P peers
+  never count as syncing. Their zones are full only if the operator set an
+  outbound limit: the default of -1 reaches the protocol handler as a huge
+  unsigned number. A peer that reports `peer_id` 0 is not counted, so one of
+  them keeps the zone below full and stops the drop.
 - **Promotion.** `gray_peerlist_housekeeping` tests one random gray entry a
   minute per zone. It takes the peer id from that handshake, but copies
   `pruning_seed` and the RPC fields from the gossiped entry. An inbound peer
@@ -377,10 +391,11 @@ covers each relay method for public and private zones.
 - **Receiving.** `handle_remote_peerlist` rejects a list over
   `P2P_MAX_PEERS_IN_HANDSHAKE`, or one with an entry from another zone.
   `sanitize_peerlist` drops local, loopback, IPv4-mapped and unspecified
-  addresses, and bad ports or pruning seeds. `is_local` for an IPv6 address
-  covers link-local, site-local and unique-local. Multicast passes. The rest
-  enter gray, unless blocked or recently failed. Timed-sync responses from
-  inbound peers take this path too.
+  addresses, and bad pruning seeds. Its only port check drops an IPv4 entry
+  whose port equals its `rpc_port`. `is_local` for an IPv6 address covers
+  link-local, site-local and unique-local. Multicast passes. The rest enter
+  gray, unless blocked or recently failed. Timed-sync responses from inbound
+  peers take this path too.
 - **Bans.** `add_host_fail` adds a weighted score, and never decays it. It
   blocks only when the total exceeds `P2P_IP_FAILS_BEFORE_BLOCK`. A bad-PoW
   drop adds exactly that number, so one does not block by itself.
@@ -428,8 +443,9 @@ does. Eclipsing a public RPC node exposes every wallet behind it.
 
 What the daemon learns, and from which call:
 
-- **IP and timing**, unless the wallet uses `--proxy`.
-- **The submitted transaction.** `do_not_relay` keeps it in that node's pool.
+- **Timing**, and the IP unless the wallet uses `--proxy`.
+- **The submitted transaction.** The daemon's `do_not_relay` field keeps it in
+  that node's pool. The wallet option of the same name does not submit it.
 - **The candidate set behind each ring**, via `get_outs.bin`. The node cannot
   tell which is real. It can recognise the resulting rings on chain, and so
   tie a transaction relayed elsewhere to the requesting IP.
@@ -462,7 +478,8 @@ Rules for review:
   than one the user types.
 - A new path to a trusted-only operation needs its own check. For key images
   the gate is in each front end (`simplewallet.cpp`, `wallet_rpc_server.cpp`,
-  `src/wallet/api/wallet.cpp`), not in `wallet2`.
+  `src/wallet/api/wallet.cpp`), not in `wallet2`. The exception is
+  `wallet2::cold_key_image_sync`, which has its own.
 
 ## 6. Recipient and address privacy
 
@@ -501,7 +518,8 @@ Already true on master, so not new findings by themselves:
 
 - A spy with share p of nodes guesses origins at about rate p.
 - Neighbours are inferable from peer-list frequency over days.
-- Double spends no longer disconnect, so they can probe topology.
+- Conflicts with a pool transaction do not disconnect, so they can probe
+  topology.
 - Inbound peers can enter the white list, and their timed-sync responses feed
   the gray list.
 - Hidden-network peers' heights are unverified claims.
