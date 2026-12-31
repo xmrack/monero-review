@@ -454,6 +454,24 @@ message exists, whatever the front end checks.
   keep keys in the clear, and simplewallet refuses hardware wallets.
 - The build sets `WITH_TREZOR_DEBUGGING`.
 
+## A Trezor's reply does not supply the `construction_data` the host checks
+
+**Claim:** a Trezor's reply can put a false change address or destination into
+the `construction_data` that the host checks after cold signing.
+
+**Why it fails:** `device_trezor` fills `construction_data`, `dests` and
+`change_dts` of the returned set from the host's own unsigned data, not from
+the device's reply. See the assignment
+`cpend.construction_data = cdata.tx_data` in
+`src/device_trezor/device_trezor.cpp`. It is the only in-tree device whose
+`has_tx_cold_sign` (`device_trezor.hpp`) returns true. List them with
+`grep -rn has_tx_cold_sign src/device src/device_trezor`.
+
+**Still real when** the claim is about the signed transaction itself. The
+device does supply values there, and the host does not compare the outputs to
+the requested destinations. That is a known limit: see "Trezor host trusts
+device responses" in `past-vulnerabilities.md`.
+
 ## An address string cannot carry an identity or torsioned key
 
 **Claim:** a crafted address makes the wallet or the miner use a small-order
