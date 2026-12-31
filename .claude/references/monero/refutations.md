@@ -434,6 +434,23 @@ trusted daemon's status unchanged.
 defaults to `true`. List callers with
 `grep -rn 'import_key_images' src/simplewallet src/wallet`.
 
+## A non-incremental pool query does not refresh `double_spend_seen`
+
+**Claim:** removing a `wallet2::update_pool_state` call that passes
+`try_incremental = false` hides a double-spend flag from the user.
+
+**Why it fails:** that query never updates `double_spend_seen` on a payment
+the wallet already knows. `wallet2::update_pool_state_by_pool_query` asks
+`wallet2::accept_pool_tx_for_processing` about each txid, which returns false
+for one already in `m_unconfirmed_payments`, despite its comment about
+tracking double spends. The transaction is not fetched again. Only
+`wallet2::update_pool_state_from_pool_data` updates the flag on a known
+payment. All four functions are in `src/wallet/wallet2.cpp`. Removing the
+query delays new payments, but hides no flag.
+
+**Still real when** a change removes or skips the flag update in
+`update_pool_state_from_pool_data`.
+
 ## A watch-only or hardware wallet never starts multisig
 
 **Claim:** a front end lets a watch-only, Trezor or Ledger wallet begin
