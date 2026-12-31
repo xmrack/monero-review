@@ -208,8 +208,8 @@ gh workflow run review.yml --repo xmrack/monero-review -f mode=deep -f pr=11155
   one when they come across it. A stricter version ran for a day: the brief said
   not to propose one below HIGH, and code dropped any that got through. Its first
   five public reviews had none to drop, so the brief alone steers this.
-- The change's own findings are listed first. An older one below HIGH comes
-  after them, and `prior_findings.py` does not hand it to the next review.
+- Findings are listed by severity, new and older together. `prior_findings.py`
+  does not hand an older one below HIGH to the next review.
 - `commentDiscrepancy` takes only what the change says or made wrong, and a fix
   the change claims and does not finish.
 - `fix` is required from the researcher because, when absent, the Lead
