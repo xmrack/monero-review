@@ -43,10 +43,8 @@ There is one job. Read its recipe and follow it as written:
   shared with the deep review and enforced as a schema in the workflow.
 - Shared Monero references, which every skill here uses:
   - `.claude/references/monero/` -- how the codebase works. `README.md` is the
-    index; `macros.md` and `flows.md` are the two every agent should have read
-    before it forms a theory.
-  - `.claude/references/monero/trust-boundaries.md`
-  - `.claude/references/monero/codebase-notes.md`
-  - `.claude/references/monero/refutations.md`
+    index.
+  - `lenses.md`, `refutations.md` and `trust-boundaries.md` there are the three
+    every agent reads before it forms a theory.
 
 @${CLAUDE_SKILL_DIR}/role.md

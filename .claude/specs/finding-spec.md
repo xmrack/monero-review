@@ -192,7 +192,7 @@ in `.claude/references/monero/lenses.md`. These are easy to file wrongly:
 | `peer-management` | the peer list, ban list, anchor or seed connections, or connection limits let an attacker fill, poison or evict them, or dodge a ban. A malformed message is `p2p-levin` |
 | `fail-open` | a failure path accepts: a swallowed exception, an ignored return value, a `catch (...)` that returns true, a parse failure that leaves a default treated as valid |
 | `randomness` | a random value that must be unpredictable or unbiased is not: a weak source, a fixed or reused seed, modulo bias, decoy selection (`gamma_picker`) that differs from the distribution it claims |
-| `name-resolution` | DNS answers are trusted beyond what DNSSEC proved: OpenAlias, DNS checkpoints, update checks, seed hostnames |
+| `name-resolution` | DNS answers are trusted beyond what DNSSEC proved: OpenAlias, DNS checkpoints, update checks, peer hostnames given by the operator (`--add-peer`, `--seed-node`) |
 | `address-parsing` | an address, integrated address, payment ID or `monero:` URI parses to something other than what the user saw, or across network types |
 | `local-files` | a wallet, key, cache or data-directory file is written non-atomically, with loose permissions, through a symlink, or to a path built from untrusted input |
 | `unsafe-defaults` | a default or option exposes more than it says: a bind address, an unrestricted RPC, SSL off, a daemon treated as trusted, a check skipped unless a flag is passed |
@@ -223,8 +223,8 @@ rating. In short:
   control of a wallet by someone not given it.
 - **MEDIUM**: needs a significant position (on-path, DNS, a miner below 50%),
   or the effect is limited: a slowdown that ends on its own, a forged
-  out-of-band wallet proof accepted (`check_tx_proof`, `check_spend_proof`,
-  `check_reserve_proof`, a message signature), a privacy leak to an observer
+  out-of-band wallet proof accepted (`check_tx_key`, `check_tx_proof`,
+  `check_spend_proof`, `check_reserve_proof`, a message signature), a privacy leak to an observer
   in one place at one time that is not protocol-level, a HIGH effect that needs
   the victim to act.
 - **LOW**: defence in depth, hardening, or a real defect with no attacker

@@ -52,8 +52,10 @@ codebase there are six reliable ways to get one wrongly:
   and `boost::hash_value` for the key types come out of
   `CRYPTO_MAKE_COMPARABLE` and friends in `src/crypto/generic-ops.h`; grepping
   for them finds nothing. The same is true of every field name inside a
-  `BEGIN_KV_SERIALIZE_MAP` block. Expand with `g++ -E -I contrib/epee/include
-  -I src <the header that USES the macro>` and grep the output.
+  `BEGIN_KV_SERIALIZE_MAP` block. Expand with `g++ -E -P -I
+  contrib/epee/include -I src -I external -I external/easylogging++ <the header
+  that USES the macro>` and grep the output. With a path missing it stops at the
+  first include and prints nothing.
 - **Four serialization systems, four spellings.** A field may be handled by
   the monero binary serializer, epee's KV layer, `wire/`, or Boost. Searching
   one spelling answers for one of them.

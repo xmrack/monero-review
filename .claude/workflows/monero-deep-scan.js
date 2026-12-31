@@ -396,9 +396,8 @@ const CANDIDATES_SCHEMA = {
     // The OTHER thing a reader can find that is not a finding: a place where
     // this repository's own map of the Monero tree is wrong.
     //
-    // `.claude/references/monero/README.md` already says "when you find
-    // something here that is wrong, fix it in the same change that discovered
-    // it". A CI review cannot: the tool allowlist is read-only by
+    // Whoever finds something wrong in `.claude/references/monero/` should fix
+    // it in the same change. A CI review cannot: the tool allowlist is read-only by
     // construction, and the checkout is deleted minutes after the run. So the
     // one reader most likely to catch a stale reference -- an agent that just
     // walked the code the reference describes -- had nowhere to put it, and
@@ -839,8 +838,8 @@ const CONTEXT = [
   'change" are claims of that kind. The value of believing one is that it lets',
   'you skim, which is what makes an unchecked one worth reading closely.',
   '',
-  'Monero knowledge, in .claude/references/monero/ (README.md indexes it; over',
-  '300 KB, so read by need). .claude/agents/monero-context.md says what to read',
+  'Monero knowledge, in .claude/references/monero/ (README.md indexes it; it is',
+  'large, so read by need). .claude/agents/monero-context.md says what to read',
   'first. In short: lenses.md (where each weakness class lives, and the parallel',
   'implementations a guard has to cover), refutations.md, trust-boundaries.md (your boundary and its',
   'Severity section), and the subsystem file for your paths --',

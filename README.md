@@ -108,12 +108,11 @@ checked for duplicates.
 - `.claude/references/writing.md` — **how a report is written.** Orwell's six
   rules and the ASD-STE100 writing rules, applied to a security finding, with
   the words to cut and a pass to run over the draft.
-- `.claude/references/monero/` — how the Monero codebase works: architecture,
-  six end-to-end flows, per-subsystem notes, the macro families that make grep
-  lie, errors and concurrency, build and tests, and `lenses.md`, where each
-  weakness class lives in the tree. `README.md` there is the index.
-  Its judgement files are the other half: what to *suspect*, where the rest
-  says what the code *is*.
+- `.claude/references/monero/` — what a reviewer of the Monero tree would
+  otherwise get wrong: traps and contracts per subsystem, end-to-end flows, the
+  macros that make grep lie, where each weakness class lives, what has already
+  been refuted, and what past audits and incidents found. `README.md` there is
+  the index.
 
 **Specs**, shared by both tiers: `.claude/specs/finding-spec.md` (what counts
 as a candidate, its fields and severity) and `.claude/specs/report-spec.md`

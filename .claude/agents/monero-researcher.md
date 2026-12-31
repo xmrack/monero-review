@@ -67,8 +67,8 @@ something and a path the claim covers still does it, put that in
 propose what is left as a candidate as well.
 
 The serializer macros are where text search is least trustworthy and the trust
-boundary is highest. `g++ -E -I contrib/epee/include -I src <header that uses
-the macro>` expands them. Expand a command-defs header that invokes
+boundary is highest. The `g++ -E` command at the end of `macros.md` expands
+them; keep all of its `-I` paths. Expand a command-defs header that invokes
 `KV_SERIALIZE`, not the header that defines it, and pipe it through `grep`.
 
 Where the next step is finding things rather than judging them, hand it to
