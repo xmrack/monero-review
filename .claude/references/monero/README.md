@@ -5,7 +5,7 @@ repository. Each file holds what a reviewer would otherwise get wrong: traps,
 contracts, limits, and settled questions. What a file search shows in a
 minute is left out.
 
-Written against master `e76db0053` (2026-12-29). Statements about FCMP++ and
+Written against master `a9f6afe1d` (2026-12-30). Statements about FCMP++ and
 Carrot were checked against `fcmp++-stage` `01a30a80a` (2026-12-12), and
 against monero-oxide at the two commits those trees pin: `77788c36` (master)
 and `31c26d96e` (the branch). When a file and the tree disagree, **the tree

@@ -3,7 +3,7 @@
 What decides whether a build, CI or test change is a security finding, and
 which tests do not run where you would expect.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 # The build
 
@@ -18,7 +18,7 @@ not accept such a check as the guard for a bad floating-point value.
 
 | option | default | why it matters |
 |---|---|---|
-| `USE_HARDENING` | **ON** | `OFF` removes every flag of the next section with one status message |
+| `USE_HARDENING` | **ON** | `OFF` removes every flag of the next section, except `-fno-strict-aliasing` and the Android and iOS `-fPIE -pie`, with one status message |
 | `PER_BLOCK_CHECKPOINT` | **ON** | compiles in the fast-sync path that skips PoW and input checks (`trust-boundaries.md`, boundary 9) |
 | `ENABLE_FCMP_INTEGRATION` | OFF | changes the LMDB `VERSION` and grows the curve tree on every block. Releases leave it off (`subsystems-fcmp-carrot.md`, "On master") |
 | `USE_DEVICE_TREZOR` | ON | without protobuf it turns itself **off with only a warning**, unless `USE_DEVICE_TREZOR_MANDATORY` is set (CI and Guix set it) |
@@ -32,9 +32,10 @@ the wallet's Ed25519 code; `subsystems-crypto.md` has it.
 
 ## Hardening flags
 
-All are in the top-level `CMakeLists.txt`, inside `if(USE_HARDENING)`.
-Removing one is a finding even though it is not a memory-safety bug. So is a
-change that only narrows the condition around it.
+All are in the top-level `CMakeLists.txt`, inside `if(USE_HARDENING)`, except
+`-fno-strict-aliasing` and the Android and iOS `-fPIE -pie`, which are set
+regardless. Removing one is a finding even though it is not a memory-safety
+bug. So is a change that only narrows the condition around it.
 
 - **`_FORTIFY_SOURCE=2` needs `CMAKE_BUILD_TYPE STREQUAL "Release"`.** The
   comparison is case-sensitive, so `release` gets no FORTIFY.
@@ -91,7 +92,8 @@ goes into the archive, offline tools included.
 - **The release compiler is not CI's.** It comes from the Guix commit in
   `libexec/prelude.bash`, and `std` is rebuilt with `-Zbuild-std`. A green
   `build.yml` does not test the release toolchain. Changing that commit
-  changes every compiler and library in the build.
+  changes the Guix toolchains. `contrib/depends` pins the linked libraries and
+  the Android compiler (NDK), and `manifest.scm` pins glibc.
 
 ## CI
 
@@ -153,8 +155,8 @@ rule and the Python in the same way, the comparison proves nothing.
 ## What never runs
 
 - **Not in CTest at all:** every fuzz target, `performance_tests`,
-  `net_load_tests`, and the C++ binaries `functional_tests` and
-  `cpu_power_test`.
+  `net_load_tests`, and the C++ binary `functional_tests`. `cpu_power_test` is
+  a helper that the `mining` functional test runs.
 - **Skipped with a warning:** `functional_tests_rpc` and
   `check_missing_rpc_methods` when Python lacks `requests`, `zmq` or
   `deepdiff`. `EXPECT_FUNCTIONAL_TESTS`, set in CI, makes that fatal.

@@ -6,7 +6,7 @@ Real bugs that shipped in `monero-project/monero`, and a few from adjacent
 projects. Each entry leads with the guard a pull request could remove. Then it
 says what broke without it, and which diff shape brings it back.
 
-Checked against master `e76db0053` (2026-12-29). Where the tree disagrees with
+Checked against master `a9f6afe1d` (2026-12-30). Where the tree disagrees with
 this file, the tree wins.
 
 ## Three patterns that recur
@@ -128,7 +128,7 @@ from one. Search the diff for `[*it]`, `[c]` and `[(int)`.
 
 **Guard.** `tree_hash` (`src/crypto/tree-hash.c`) allocates with `calloc`. Its
 `assert`s vanish in release builds. The `block` serializer's cap,
-`CRYPTONOTE_MAX_TX_PER_BLOCK`, is 2^28 hashes, far above what fits in memory.
+`CRYPTONOTE_MAX_TX_PER_BLOCK`, is 2^28 hashes (8 GiB), so it is no real limit.
 The limits that matter are the transport ones: `LEVIN_DEFAULT_MAX_PACKET_SIZE`
 and `MAX_RPC_CONTENT_LENGTH`.
 
@@ -369,9 +369,12 @@ bytes, and the output counted in `total`.
 
 **Comes back if a PR** uses the bytes of a caller-supplied key image as a
 lookup key before the subgroup check. New proof types, import formats and
-watch-only sync are the likely places. The tree spells the check two ways:
-`rct::isInMainSubgroup(x)` and
-`rct::scalarmultKey(x, rct::curveOrder()) == rct::identity()`.
+watch-only sync are the likely places. The tree spells the check four ways:
+`rct::isInMainSubgroup(x)`, `rct::scalarmultKey(x, rct::curveOrder()) ==
+rct::identity()`, in `check_ring_signature` a `ge_scalarmult_p3` by `sc_l`
+followed by `ge_p3_is_point_at_infinity_vartime`, and
+`rct::verPointsForTorsion`, which clears torsion and compares (on master only
+tests call it).
 
 ## Daemon trust and privacy
 
@@ -525,13 +528,13 @@ They are known limits, not new findings.
 - **Signing.** `Signer::step_set_input_ack`, `step_set_output_ack`,
   `step_all_outs_set_ack` and `step_final_ack` install what the device
   returns. The hash checks recompute over those same values.
-  `wallet2::cold_sign_tx` checks inputs, key images and rings afterwards, but
-  with `redacted = true`, so nothing compares the outputs to the requested
-  destinations.
+  `wallet2::cold_sign_tx` checks the result afterwards, but with `redacted =
+  true`, so nothing compares the outputs to the requested destinations.
+  `subsystems-wallet.md` says what each argument turns off.
 - **Tx-key recovery.** `protocol::tx::get_tx_key_ack` accepts any plaintext
   that is a multiple of 32 bytes. `wallet2::get_tx_key` rejects only an empty
-  list or a null first key. `wallet2::set_tx_key` does check a user's key
-  against the chain.
+  list or a null first key. `wallet2::set_tx_key` does check a user's main key
+  against the chain. It checks additional keys only by count.
 
 **Gets wider if a PR** accepts device-returned secrets or outputs on a new
 path without the check the user-supplied path has, or treats a device-made

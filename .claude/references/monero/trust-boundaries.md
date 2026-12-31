@@ -4,7 +4,7 @@ What Monero protects, who attacks it, where their input enters the code, and
 how bad each outcome is. Name the boundary, trace the calls from it to the
 changed code, then rate the result with "Severity".
 
-Checked against master `e76db0053` (2026-12-29). When the tree disagrees, the
+Checked against master `a9f6afe1d` (2026-12-30). When the tree disagrees, the
 tree wins. `navigation.md` has the symbol index commands for finding
 definitions and callers.
 
@@ -155,9 +155,10 @@ The case behind the second rule is a cross-site request to `/stop_daemon` on a
 default daemon:
 
 - `MAP_URI_AUTO_JON2_IF` never checks the HTTP method, and
-  `json::load_from_json` accepts an empty or whitespace-only body as `{}`. So
-  a `GET` with no body runs any handler whose request has no required fields.
-  A page can also send a simple `POST` with a body.
+  `json::load_from_json` accepts an empty or whitespace-only body as `{}`.
+  Missing fields get their defaults, so a `GET` with no body can run a JSON
+  URI handler. `/json_rpc` and the `.bin` endpoints need a body. A page can
+  also send a simple `POST` with a body.
 - CORS headers decide only whether the page can read the reply. The request
   has already run.
 - The server parses `Host` into `http_header_info::m_host` and compares it to
@@ -243,7 +244,9 @@ wallet assumes it for `localhost`, `*.localhost` and loopback literals
 (`tools::is_local_address`). It unlocks:
 
 - mining control, `rescan_spent` and spent checks on key-image import;
-- histogram-based output selection;
+- naming the wallet's own amounts in the histogram request behind
+  `sweep_unmixable`. An untrusted daemon is asked for the whole histogram, and
+  its answer still picks the outputs;
 - `scan_tx` re-requesting transactions the user did not name;
 - the daemon's own error text.
 
@@ -297,12 +300,14 @@ share, or sign a different transaction than the one shown.
 
 **Most of the enforcement is in `pending_tx_validation.cpp`**, not
 `wallet2.cpp`. The `wallet2` functions of the same names are thin wrappers
-that add a key-image check (`make_transfer_ki_resolver`). These paths call it:
+that add a key-image check when the caller asks for one
+(`make_transfer_ki_resolver`). These paths call it:
 `parse_unsigned_tx_from_str`, `sign_tx`, `parse_tx_from_str`,
-`make_multisig_tx_set`, `parse_multisig_tx_from_str`, `load_multisig_tx`,
-`sign_multisig_tx` and `cold_sign_tx`. `commit_tx` calls it too, but a failure
-there does not stop the relay. Read both files before you conclude a blob goes
-unchecked. `subsystems-wallet.md` says what these checks cannot cover.
+`make_multisig_tx_set`, `save_multisig_tx`, `parse_multisig_tx_from_str`,
+`load_multisig_tx`, `sign_multisig_tx` and `cold_sign_tx`. `commit_tx` calls
+it too, but a failure there does not stop the relay. Read both files before
+you conclude a blob goes unchecked. `subsystems-wallet.md` says what these
+checks cannot cover.
 
 An M-of-N setup assumes a threshold of the signers is honest, and the rest are
 not. Say which assumption a finding breaks. Multisig is off by default behind
@@ -394,8 +399,9 @@ Two consequences reviewers miss:
     re-checked on transactions already in the pool.
   - The ID hashes only the txid and the ring members, so a changed signature
     check is not re-run on them even at a fork.
-  - If the pool holds anything consensus rejects, every default miner builds
-    an invalid block and the chain stops.
+  - If `is_transaction_ready_to_go` passes a transaction that block validation
+    rejects, every default miner that holds it builds invalid blocks. A pool
+    entry that fails that check is only skipped, and some are held by design.
 
 **Economic rules.** All of it is integer arithmetic, and some lives in
 `contrib/epee`: `mul128` and `div128_64` (`int-util.h`), `misc_utils::median`
@@ -416,10 +422,11 @@ and `rolling_median_t`. A change there can be a consensus change.
 
 **Difficulty and time.**
 
-- `next_difficulty` has two callers that must agree:
-  `get_difficulty_for_next_block`, which is cached, and
-  `get_next_difficulty_for_alternative_chain`. `check_hash` has a 64-bit and a
-  128-bit path.
+- `next_difficulty` has three callers that must agree:
+  `get_difficulty_for_next_block`, which is cached,
+  `get_next_difficulty_for_alternative_chain`, and `recalculate_difficulties`,
+  which rewrites the stored cumulative difficulties. `check_hash` has a 64-bit
+  and a 128-bit path.
 - `check_block_timestamp` compares the upper bound with the node's **clock**.
   Checkpoints apart, it is the one acceptance rule at current versions that is
   not a function of the chain. That is tolerable only because the rejection is
@@ -461,8 +468,9 @@ only when a reorg applies them. Check that an alt-chain path applies the same
 rules as the main-chain path. They have diverged before (the RandomX seed
 entry in `past-vulnerabilities.md`).
 
-**Determinism.** Consensus uses no floating point; keep it that way. Watch
-for:
+**Determinism.** Outside proof of work, consensus uses no floating point; keep
+it that way. RandomX and CryptoNight variant 2 do use it, so compiler flags
+and rounding modes matter there. Watch for:
 
 - `assert` guarding consensus arithmetic. Release builds compile it out, and
   `get_block_reward` relies on some.
@@ -541,17 +549,18 @@ Release integrity rests on the reproducible Guix builds and the signed hashes.
   same gate (`core::is_dns_allowed`). It refuses to download over an existing
   `path` unless that file already has the announced SHA-256.
 - **DNS checkpoints are fetched on mainnet without
-  `--enforce-dns-checkpointing`.** During sync `core::update_checkpoints`
-  fetches hourly. `--disable-dns-checkpoints` stops that, and so does
+  `--enforce-dns-checkpointing`.** Once the node is synced, each new block
+  calls `core::update_checkpoints`, which fetches at most hourly. It does not
+  run during initial sync. `--disable-dns-checkpoints` stops it, and so does
   `--proxy` without `--proxy-allow-dns-leaks`.
   - *Unenforced*, a mismatch with the local chain is only logged.
   - *Enforced*, the node also fetches at startup, and a mismatch rolls the
     chain back. A DNS checkpoint that conflicts with a known one stops the
     daemon. A failed fetch does not (`load_checkpoints_from_dns` returns
     true).
-  - A `checkpoints.json` in the data directory is always enforced. The same
-    function reloads it every 10 minutes, and `--disable-dns-checkpoints`
-    stops that too.
+  - A `checkpoints.json` in the data directory is enforced without a flag, for
+    heights above the highest known checkpoint. The same function rereads it
+    at most every 10 minutes. Both settings above turn it off too.
 - **OpenAlias** (`addresses_from_url`) turns one resolver's TXT answer into a
   payment address, with no majority check. It returns addresses whatever the
   DNSSEC status. `address_from_txt_record` checks only their length and base58

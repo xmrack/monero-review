@@ -6,7 +6,7 @@ reaches and that the diff does not show. None of it lowers the bar: a
 candidate still needs the input, the operation and the missing guard, each
 cited.
 
-Checked against master `e76db0053` (2026-12-29). Claims marked "branch" are
+Checked against master `a9f6afe1d` (2026-12-30). Claims marked "branch" are
 about `fcmp++-stage` at `01a30a80a` (2026-12-12). When the tree disagrees with
 this file, the tree wins and the disagreement is a `referenceUpdates` entry.
 
@@ -103,9 +103,9 @@ The order of a reorg is in `flows.md` §6, and of a wallet detach in §3.
   `add_block` does (`flows.md` §1). Writes made before an ordinary
   verification failure are committed.
 - **Most record structs in `db_lmdb.cpp` have no `static_assert` on their
-  layout.** `txpool_tx_meta_t` and the unified output size have one. A changed
-  `mdb_block_info`, `outkey` or `txindex` compiles and misreads old databases.
-  It needs a `migrate_*` step and a new `VERSION`.
+  layout.** `txpool_tx_meta_t`, `mdb_leaf`, `layer_val` and the unified output
+  size have one. A changed `mdb_block_info`, `outkey` or `txindex` compiles
+  and misreads old databases. It needs a `migrate_*` step and a new `VERSION`.
 - **Writes come in pairs.** `add_block` and `pop_block`, and `add_transaction`
   and `remove_transaction`, must stay inverse. A table written by one and not
   the other is correct until the first reorg.
@@ -116,7 +116,7 @@ The order of a reorg is in `flows.md` §6, and of a wallet detach in §3.
   client pass a `limits_t`. The daemon's `.bin` endpoints do not. See
   `flows.md`, "Three limit regimes on one parser", before you rely on an
   object or string count.
-- **`P2P_DEFAULT_PACKET_MAX_SIZE` is sent and never enforced.** The enforced
+- **`P2P_DEFAULT_PACKET_MAX_SIZE` is neither sent nor enforced.** The enforced
   caps are `LEVIN_INITIAL_MAX_PACKET_SIZE` before the handshake,
   `LEVIN_DEFAULT_MAX_PACKET_SIZE` after it, and the per-command table (see
   `p2p-levin`).
@@ -124,7 +124,8 @@ The order of a reorg is in `flows.md` §6, and of a wallet detach in §3.
   parser bug is reachable even where the handler would refuse the message.
 - **The transaction format has a second, hand-written parser.**
   `get_transaction_unprunable_summary` walks the raw bytes for the RPC's
-  pruned replies. `is_v1_tx` reads the version alone for LMDB pruning.
+  pruned replies. `is_v1_tx` reads the version alone, for LMDB pruning and for
+  the pruned transactions the node serves.
 - **`parse_tx_extra` has already filled its output when it returns false.**
   Some callers use the partial result on purpose.
 - Boost archives have no count limits. `trust-boundaries.md` §8 says which
@@ -228,8 +229,9 @@ Secret-dependent work is in more places than `src/crypto/crypto-ops.c`:
   does not reach it;
 - `src/fcmp_pp/` and `src/device/`;
 - monero-oxide, which a review checkout places under `rust-deps/`:
-  helioselene, dalek-ff-group, the FCMP++ prover and Carrot scanning;
-- `src/carrot_core/` (branch only).
+  helioselene, `ec-divisors` and the FCMP++ prover. `dalek-ff-group` comes
+  from crates.io;
+- Carrot scanning, which is C++ in `src/carrot_core/` (branch only).
 
 Check the C++ caller of a Rust function too. A constant-time function called
 with a length or flag derived from a secret is not constant-time.
@@ -244,9 +246,11 @@ hardware device. A leak that no observer can measure is LOW
 - **The checks on a loaded transaction are in
   `src/wallet/pending_tx_validation.cpp`**, not beside the loaders in
   `wallet2.cpp`. `subsystems-wallet.md` lists what they do not cover.
-- **Only `simplewallet` shows the user a loaded transaction and asks.** It
-  passes `accept_loaded_tx` as `accept_func`. `monero-wallet-rpc` and the
-  wallet API pass none. A check that lives in that callback protects one front
+- **Only `simplewallet` passes an `accept_func`** (`accept_loaded_tx`), which
+  shows the user a loaded transaction and asks. The wallet API has its own
+  copy for unsigned sets, `UnsignedTransactionImpl::checkLoadedTx`, which
+  fills `confirmationMessage()`. It has none for multisig sets.
+  `monero-wallet-rpc` asks nobody. A check in the callback protects one front
   end of three.
 - **The blobs come in through many doors:** `load_multisig_tx`,
   `load_unsigned_tx`, `parse_tx_from_str`, `import_multisig`,
@@ -369,8 +373,9 @@ says when a false view is temporary and when it is not.
   change.** Look at `$(package)_config_opts` and `contrib/depends/patches/`,
   not only at `$(package)_sha256_hash`.
 - **Some vendored code is a modified copy in the tree**, not a submodule:
-  `external/db_drivers/liblmdb`, `external/easylogging++` and
-  `external/boost`. Compare it with upstream plus the local patches.
+  `external/db_drivers/liblmdb`, `external/easylogging++`,
+  `external/linenoise` and `external/boost`. Compare it with upstream plus the
+  local patches.
 - **A git dependency in `Cargo.toml` may name a branch.** Then only
   `Cargo.lock` pins it.
 - **The Guix build pins the vendored crates by its own hash**,
@@ -383,9 +388,10 @@ can reach in CI.
 
 - **`kept_by_block` turns off most of `add_tx`.** Such an entry may have
   failing inputs. Two entries may then spend one key image. Only
-  `get_block_template_backlog` checks entries again, through
-  `is_transaction_ready_to_go`. Other readers of the pool must not treat an
-  entry as valid.
+  `get_block_template_backlog` checks inputs again, through
+  `is_transaction_ready_to_go`. After a fork, `update_nic_tx_verification`
+  repeats the non-input rules, but keeps `kept_by_block` entries. Other
+  readers of the pool must not treat an entry as valid.
 - **`add_tx` builds `meta` in two branches** (`subsystems-node.md`). A field
   set in one is missing in the other.
 - **`m_spent_key_images`, `m_txs_by_fee_and_receive_time` and
@@ -449,8 +455,10 @@ can reach in CI.
 
 ## fail-open
 
-- **`KV_SERIALIZE_N` discards its result.** A missing or mistyped field loads
-  as the default with no error.
+- **`KV_SERIALIZE_N` discards its result.** A missing scalar keeps its old
+  value and a missing container is emptied, with no error. A scalar of the
+  wrong type or out of range throws, and `load` then returns false
+  (`subsystems-node.md`, "Wrong types differ").
 - **The return value is not the verdict.** Read `bvc` and `tvc`. The flag is
   spelled `m_verifivation_failed`, so a grep for the right spelling finds
   nothing.
@@ -483,9 +491,11 @@ the rest.
   `get_account_address_from_str_or_url`, the daemon's `start_mining` in
   `command_parser_executor.cpp`, and `WalletManagerImpl::resolveOpenAlias`.
   Compare how each treats an unsigned answer.
-- **The other DNS users** are `load_checkpoints_from_dns`,
-  `tools::check_updates`, `update_dns_blocklist` and `src/net/resolve.cpp`,
-  which also reads TLSA records.
+- **The other DNSSEC users** are `load_checkpoints_from_dns`,
+  `tools::check_updates` and `update_dns_blocklist`. `resolve_hostname` in
+  `src/net/resolve.cpp` has no caller. Peer host names (`append_net_address`),
+  the HTTP client's host (`net_helper.cpp`) and a proxy host name
+  (`src/net/parse.cpp`) go to the system resolver, without DNSSEC.
 - **The seed nodes are not looked up.** `node_server::get_seed_nodes` returns
   compiled-in addresses.
 

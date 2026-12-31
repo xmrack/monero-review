@@ -9,7 +9,7 @@ interpreter and JIT, hardware and software AES, C++ and Rust. Every path must
 give the same bytes, or nodes split and wallets miss funds. So ask first
 whether all the paths still agree, then whether the changed one is right.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 ---
 
@@ -30,7 +30,7 @@ you report a missing check, or accept a caller that relies on one.
 | `crypto::check_tx_proof` | points decode, `c`, `r` reduced, version is 1 or 2 | identity, subgroup, zero challenge |
 | `crypto::check_ring_signature` | key image not the identity and in the subgroup; scalars reduced; ring keys decode | subgroup of ring keys |
 | `crypto::secret_key_to_public_key` | rejects an unreduced scalar | zero |
-| `crypto::hash_to_scalar`, `rct::hash_to_scalar` | reduces | can return zero; verifiers reject zero challenges themselves |
+| `crypto::hash_to_scalar`, `rct::hash_to_scalar` | reduces | can return zero; see the `src/ringct/` invariants for who rejects a zero challenge |
 | `rct::skGen`, `crypto::random32_unbiased` | reduced and never zero | nothing, so "this random weight may be zero" is not a finding |
 | `crypto::rand_idx(sz)` | nothing | `sz == 0` returns any value of the type |
 
@@ -42,9 +42,11 @@ exception is `verifyBorromean`, which takes `s0`, `s1` and `ee` unreduced. Only
 blocks up to v8 reach it, and a check added now could reject one of them.
 monero-oxide copies the behaviour on purpose (`ref10_slide_scalar_vartime`).
 
-**Two error styles.** `crypto::` functions return false on a bad point.
-`rct::` point operations throw. The verifiers in `rctSigs.cpp` catch
-everything and return false. `bulletproof_VERIFY` and
+**Two error styles.** `crypto::` check and derive functions return false on a
+bad point. `generate_tx_proof` throws, and `generate_ring_signature` aborts
+the process. `rct::` point operations throw. Most verifiers in `rctSigs.cpp`
+catch everything and return false. `verRctMG` and `MLSAG_Ver` do not, and rely
+on `verRct` and `verRctMGSimple` to catch. `bulletproof_VERIFY` and
 `bulletproof_plus_VERIFY` can throw; only `verBulletproof` and
 `verBulletproofPlus` catch. A new direct caller needs its own handler.
 
@@ -99,11 +101,11 @@ it holds.
 - `crypto_ops::derive_key_image_generator(pub, biased, out)` picks the map.
   `src/fcmp_pp/curve_trees.cpp` calls it, with the choice made by output type.
 
-**The wallet does not run `crypto-ops.c` on a typical Linux build.**
-`MONERO_WALLET_CRYPTO_LIBRARY` defaults to `auto`. On UNIX with an x86-64
-processor and an ASM-ATT compiler that selects `amd64-64-24k` from
-`external/supercop`. Exactly two functions are swapped:
-`crypto::wallet::generate_key_derivation` and
+**On a typical Linux build the wallet runs assembly for two scanning
+functions, and `crypto-ops.c` for the rest.** `MONERO_WALLET_CRYPTO_LIBRARY`
+defaults to `auto`. On UNIX with an x86-64 processor and an ASM-ATT compiler
+that selects `amd64-64-24k` from `external/supercop`. Exactly two functions
+are swapped: `crypto::wallet::generate_key_derivation` and
 `crypto::wallet::derive_subaddress_public_key` (`src/crypto/wallet/crypto.h`,
 called from `src/device/device_default.cpp`).
 
@@ -164,8 +166,10 @@ See `refutations.md`, "Proof-dimension bugs in RingCT and Bulletproofs+".
   use. A new proof field needs the same line.
 - Identity is rejected for the CLSAG key image and `8*D`, for the MLSAG key
   images, and for each derived Bulletproof generator.
-- Fiat-Shamir challenges are non-zero. The provers jump to `try_again` and the
-  verifiers reject.
+- Zero Fiat-Shamir challenges. The Bulletproof and Bulletproof+ provers retry;
+  `CLSAG_Gen` and `MLSAG_Gen` do not check. Their four verifiers and
+  `check_signature` reject one. `verifyBorromean`, `check_ring_signature` and
+  `check_tx_proof` do not test for it.
 - **What a signature covers** is defined once, in `get_pre_mlsag_hash`: the
   prefix hash, the serialized `rctSigBase` and the range-proof fields. A new
   proof type must be added there.
@@ -186,9 +190,9 @@ See `refutations.md`, "Proof-dimension bugs in RingCT and Bulletproofs+".
 - **The consensus deserializer for RingCT is in a header**, `rctTypes.h`
   (`serialize_rctsig_base`, `serialize_rctsig_prunable`).
 - **`bulletproofs.cc` and `bulletproofs_plus.cc` define static helpers with
-  the same names and different bodies**: `multiexp`, `is_reduced`,
-  `get_exponent`, `init_exponents`, `invert`, `Hi_p3`, `Gi_p3`. A fix in one
-  is often missing in the other. The Bulletproof+ `invert` throws on zero; the
+  the same names.** `get_exponent`, `init_exponents`, `invert`, `Hi_p3` and
+  `Gi_p3` differ; `multiexp` and `is_reduced` are copies. A fix in one is
+  often missing in the other. The Bulletproof+ `invert` throws on zero; the
   Bulletproof one does not, and relies on the verifier's own checks.
 - **`rct::cn_fast_hash` and `rct::hash_to_scalar` share names with `crypto::`
   functions**, and the `.cpp` files here say `using namespace crypto`.
@@ -248,10 +252,12 @@ their keys or the threshold, and would the others notice? They notice only if
 a wallet shows a confirmation, so check which one is in use
 (`subsystems-wallet.md`).
 
-- **The count checks in `multisig_account_kex_impl.cpp` are equalities.** A
-  round needs exactly `combinations_count(round, signers - 1)` distinct keys,
-  even when some signers are missing. The last round needs the exact number of
-  shares for the group. Relaxing one to a minimum lets a signer add shares.
+- **The checks on the number of keys in `multisig_account_kex_impl.cpp` are
+  equalities.** A round needs exactly `combinations_count(round, signers - 1)`
+  distinct keys, even when some signers are missing. The last round needs the
+  exact number of shares for the group. Relaxing one to a minimum lets a
+  signer add shares. The checks on the number of signers, and of
+  recommendations per key, are minimums by design.
 - `multisig_kex_msg.cpp` rejects null, identity and torsioned keys when it
   parses and when it builds a message. Later code relies on that.
 - A signing nonce is used once. `wallet2::get_multisig_k` wipes it as it
@@ -274,9 +280,10 @@ lag`, then `(height - lag - 1) & ~(blocks - 1)`, with 2048 blocks and a lag of
 - The environment variables `SEEDHASH_EPOCH_BLOCKS` and `SEEDHASH_EPOCH_LAG`
   override both values on any network. Only a power of two within the default
   is accepted. Anything else falls back to the default silently.
-- `rx_set_main_seedhash` rebuilds the cache in a detached thread. Until it
-  finishes, hashes for the new seed go through the secondary cache. That is
-  slower, not different.
+- `rx_set_main_seedhash` rebuilds the cache in a detached thread, which stores
+  the new seed first. From then on, hashes for the new seed wait for the main
+  cache and use it in light mode until any dataset is ready. Hashes for the
+  old seed go through the secondary cache. That is slower, not different.
 
 **Where the paths could disagree:**
 
@@ -313,15 +320,18 @@ lag`, then `(height - lag - 1) & ~(blocks - 1)`, with 2048 blocks and a lag of
   `MONERO_RANDOMX_FULL_MEM` or a miner thread. Once the dataset exists, block
   verification in that process uses it too.
 - **Miner VMs run the JIT without `RANDOMX_FLAG_SECURE` by design**, so their
-  code pages are writable and executable. Verification VMs add the flag.
+  code pages are writable and executable. Verification VMs add the flag. On
+  macOS arm64, OpenBSD and NetBSD, RandomX forces it for every VM.
 - **A VM alias without `HardAes` in its name uses software AES.** Read the
   template parameters in `vm_compiled.hpp`.
 - **Input checks in RandomX are `assert`s.** Release builds drop them,
   including the bounds of `randomx_init_dataset`. Monero's caller must pass
   good values.
 - `rx_slow_hash_allocate_state` is empty. A call to it allocates nothing.
-- Failure in `rx-slow-hash.c` means `local_abort`, which ends the process. No
-  error returns to the caller.
+- In `rx-slow-hash.c`, a failure to allocate a cache, a light VM or thread
+  data calls `local_abort`, which ends the process. A failure to allocate the
+  dataset or a full-memory VM is only logged, and hashing goes on in light
+  mode. Neither returns an error to the caller.
 
 For the fuzz targets, see `build-and-tests.md`, "The fuzz target list is a
 map".

@@ -4,7 +4,7 @@ Two dimensions where a wrong assumption produces a confident, wrong
 conclusion. Read part 1 before you judge a failure path. Read part 2 before
 you call anything a race or a deadlock.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 ---
 
@@ -18,7 +18,7 @@ convention wins across the tree.
 | `bool` return plus out-param; the reason is **logged, not returned** | `cryptonote_basic`, `cryptonote_core`, `cryptonote_protocol`, `p2p`, most of `rpc` |
 | typed exceptions from `tools::error` | `src/wallet` (not `api/`) |
 | `DB_EXCEPTION` via `throw0` / `throw1` | `src/blockchain_db` |
-| `std::runtime_error` via `CHECK_AND_ASSERT_THROW_MES` | `multisig`, `fcmp_pp`, `device_trezor`, and `ringct` *construction* |
+| `std::runtime_error` via `CHECK_AND_ASSERT_THROW_MES` | `multisig`, `fcmp_pp`, `device_trezor`, and `ringct` *construction*. `device_trezor` also throws its own `exc::` types, which derive from `std::exception` only |
 | `bool` with a catch-all that turns any exception into `false` | `ringct` *verification* (`verRct*` in `rctSigs.cpp`) |
 | `expect<T>` with `std::error_code` | `src/common`, `src/net`, `src/lmdb`, `src/rpc/zmq_*`, address parsing in `src/p2p` |
 | `boost::system::error_code` | the SOCKS and I2P SAM clients in `src/net` |
@@ -117,8 +117,9 @@ a crash when remote input reaches it.
   `cryptonote_protocol` handlers return `1` for success although `LEVIN_OK` is
   `0`. After an *invoke* (handshake, timed sync, ping), the code goes to the
   peer and does not close the connection.
-- **An exception in a P2P handler drops one peer; it does not crash the
-  node.** Evaluate it as a disconnect or eclipse surface.
+- **An exception in a P2P handler does not crash the node.** In a notify
+  handler it drops the peer, so evaluate it as a disconnect or eclipse
+  surface. In an invoke handler the peer gets `-4` and stays connected.
   - `END_INVOKE_MAP2` turns a `std::exception` into
     `LEVIN_ERROR_CONNECTION_TIMEDOUT` (`-4`).
   - `connection<T>::handle_read` wraps `handle_recv` in
@@ -162,6 +163,7 @@ In a running daemon:
 | one ZMQ thread | `ZmqServer::run` |
 | one Blockchain async thread; it runs `store_blockchain` | `Blockchain::init` |
 | shared compute pool | `threadpool::create` |
+| I/O pool of 7 threads, started by the first `load_txt_records_from_dns` call | `threadpool::getInstanceForIO` |
 | miner threads, which call `core::handle_block_found`, and the background miner | `src/cryptonote_basic/miner.cpp` |
 | RandomX dataset threads, detached, started when the main seed hash changes | `rx_set_main_seedhash` in `rx-slow-hash.c` |
 | one thread per download, a stop watchdog, console and stdin threads | `download_async`, `t_daemon::run`, `console_handler.h` |
@@ -209,9 +211,10 @@ LMDB batch. Only `cleanup_handle_incoming_blocks` releases them.
   blocks) pair them with a scope guard. An early return after the guard is
   safe.
 - `core::prepare_handle_incoming_blocks` cleans up itself when it fails.
-- While `batch_start` returns false, both `prepare` functions release the
-  blockchain and txpool locks, sleep, and retake them. State read before that
-  loop can be stale after it.
+- While `batch_start` returns false, both `Blockchain::prepare_handle_*`
+  functions release the blockchain and txpool locks, sleep, and retake them.
+  `m_incoming_tx_lock` stays held. State read before that loop can be stale
+  after it.
 
 Other rules:
 
@@ -228,10 +231,10 @@ Other rules:
   `have_block_unlocked` reads `m_invalid_blocks` without the blockchain lock,
   and `get_difficulty_for_next_block` reads its cache without it. Both are by
   design.
-- `Blockchain` and pool methods that take no lock say so in a `WARNING`
+- Some `Blockchain` and pool methods that take no lock say so in a `WARNING`
   comment (`get_tail_id()`, `get_block_id_by_height`,
-  `tx_memory_pool::have_tx`). Two such calls in a row can see two chain
-  states.
+  `tx_memory_pool::have_tx`). Many others say nothing, so read the body. Two
+  such calls in a row can see two chain states.
 - Block notifiers run under `m_blockchain_lock`. The txpool notifier runs
   under `m_txpool_notifier_mutex`, a plain `std::mutex`. A callback that
   registers a notifier or waits on another thread can deadlock.
@@ -243,9 +246,12 @@ In the protocol handler:
   which the block adder takes in `cleanup_on_exit`. A blocking acquire there
   would deadlock.
 - **Nothing under `m_check_span_queue_mutex` may call a core path that takes
-  the txpool lock or `m_incoming_tx_lock`.** Grep "If any of the functions
-  below acquire" for the comment. A call that takes only `m_blockchain_lock`
-  is not that hazard, because no thread holds it across a batch.
+  the txpool lock or `m_incoming_tx_lock`**, except the block adder itself in
+  `cleanup_on_exit`. Grep "If any of the functions below acquire" for the
+  comment. A call that takes only `m_blockchain_lock` is not that hazard,
+  because the block adder does not hold that lock between `prepare` and
+  `cleanup`. Other threads do hold it across a batch of their own
+  (`pop_blocks`, the pool).
 - `request_manager` has one recursive mutex, a leaf, and sends nothing under
   it. **Only the connection's own strand may put a request in flight.** The
   idle loop sets a flag and calls `request_callback`; `on_callback` then calls
@@ -317,8 +323,10 @@ returns.
 
 - An invoke callback runs on `strand_` only when the response arrives. On
   timeout it runs from a timer with no strand. On teardown it runs from
-  `release_protocol`. It fires exactly once, but its error path can run beside
-  a handler of the same connection.
+  `release_protocol`. When the send fails it runs on the caller's thread,
+  before the invoke returns. It fires at most once, and never when the
+  connection id is unknown. Its error path can run beside a handler of the
+  same connection.
 - `foreach_connection` and `for_connection` run the callback on the caller's
   thread, without `m_connects_lock` and outside the strand. A comment in
   `levin_notify.cpp` still says a lock serializes them. The callback can touch
@@ -421,9 +429,11 @@ The front end must serialize:
     `TransactionInfo*` objects it handed out.
 
 `wallet2::process_parsed_blocks` calls `hwdev` from pool jobs **without** the
-`hw::device` lock that `process_new_transaction` takes. The Ledger driver
-locks each command itself (`AUTO_LOCK_CMD`), so its buffers stay consistent.
-The outer lock protects the device *mode* across several commands.
+`hw::device` lock that `process_new_transaction` takes. Most Ledger commands
+lock themselves (`AUTO_LOCK_CMD`), so the buffers stay consistent.
+`genCommitmentMask` does not, and relies on the caller's device lock. `reset`
+does not either; only `connect` calls it. The outer lock protects the device
+*mode* across several commands.
 
 ## Before calling something a race
 

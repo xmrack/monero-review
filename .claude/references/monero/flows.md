@@ -6,7 +6,7 @@ open, what a failure undoes, and what a second path skips. Read the flow that
 covers the diff before you form a theory. A local-looking change affects
 whatever comes after it in the list.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 On master these flows verify CLSAG/RingCT only. The FCMP++ verifiers
 (`rct::batchVerifyFcmpPpProofs`, `fcmp_pp::verify`) have only test callers. A
@@ -18,8 +18,9 @@ in flow 1, step 8. See `subsystems-fcmp-carrot.md`.
 ## 1. Life of a block: peer socket to LMDB
 
 This is the path of a new block at the chain tip. Flow 6 covers blocks fetched
-in spans. The P2P thread that read the socket runs the whole path and waits
-for any threadpool work.
+in spans. One P2P io thread runs the whole path and waits for any threadpool
+work. It need not be the one that read the socket: `handle_read` posts
+`handle_recv` to a separate strand.
 
 1. **Framing** (`async_protocol_handler::handle_recv`,
    `contrib/epee/include/net/levin_protocol_handler_async.h`). The header
@@ -299,8 +300,9 @@ control. All steps are in `src/wallet/wallet2.cpp`.
    `password_needed`, `deprecated_rpc_access`, `reorg_depth_error` and
    `incorrect_fork_version` are rethrown at once.
 
-Spend detection is a local lookup in `m_key_images`. Only `rescan_spent` asks
-the node, and it sends the wallet's key images.
+During refresh, spend detection is a local lookup in `m_key_images`.
+`rescan_spent`, and `import_key_images` with `check_spent` (the default), send
+the wallet's key images to the node and store its answer.
 
 **What the wallet takes on trust from the daemon, and does not check:**
 
@@ -314,8 +316,9 @@ the node, and it sends the wallet's key images.
 - **The pairing of a served tx blob with the block's `tx_hashes` entry.** The
   txid on a `transfer_details` comes from the block, the contents come from a
   separate blob, and nothing checks that they match. `scan_tx` does recompute
-  the txid. For v2 and later, refresh has what it needs too: a pruned
-  `/getblocks.bin` reply carries `tx_blob_entry::prunable_hash`.
+  the txid for v2 and later, and takes the daemon's for v1. For v2 and later,
+  refresh has what it needs too: a pruned `/getblocks.bin` reply carries
+  `tx_blob_entry::prunable_hash`.
 
 **Traps.**
 
@@ -356,20 +359,24 @@ the node, and it sends the wallet's key images.
 3. **`OPTIONS`** is answered with 200 here, before authentication. It never
    reaches a handler.
 4. **Digest authentication** runs next. On `monerod` it exists only with
-   `--rpc-login`, which is off by default.
+   `--rpc-login` or a non-empty `RPC_LOGIN` environment variable. Both are
+   unset by default.
 5. **URI map.** `handle_http_request_map` compares the raw request target with
-   exact strings. `/get_height?x=1` and `/get_height/` both return 404. The
-   restricted check is part of this comparison, so it runs before the body is
-   parsed.
+   exact strings. `/get_height?x=1` and `/get_height/` both return 404. For a
+   URI endpoint the restricted check is part of this comparison, so it runs
+   before the body is parsed. `/json_rpc` parses the body first and checks
+   when it matches the method name.
 6. **Body parse**, then the handler. Failures differ by map:
    - A URI endpoint returns 400 for a bad body, and 500 when the handler
      throws or returns false. Any 500 closes the connection.
    - `/json_rpc` returns HTTP 200 with an error object for a bad body, an
      unknown method and a failed handler. A `method` that is not a string is
      the exception: it throws outside the method map and returns 500.
-7. **Handler.** Each `Blockchain` call takes `m_blockchain_lock` on its own,
-   and `get_current_blockchain_height` and `get_block_id_by_height` take no
-   lock. A handler that combines calls is not atomic against a reorg.
+7. **Handler.** Many `Blockchain` calls take `m_blockchain_lock` on their own.
+   Others take no lock, such as `get_current_blockchain_height`,
+   `get_block_id_by_height`, `have_tx_keyimges_as_spent` and
+   `get_output_distribution`. A handler that combines calls is not atomic
+   against a reorg.
 8. **Response.** It has no size limit of its own. The soft limit on queued
    bytes (`--rpc-response-soft-limit`, 25 MiB) applies only after the whole
    response is in memory.
@@ -483,9 +490,9 @@ order.
      and chain commands.
 3. **`handle_response_chain_entry`** drops the peer for an unsolicited reply,
    an empty or oversized id list, or inconsistent heights. Duplicates, a
-   known-invalid block, and a later main-chain id at the wrong height also
-   drop it. An unknown first id must be queued at `start_height`. The size cap
-   runs before `reserve()`.
+   known-invalid block after the first id, and a later main-chain id at the
+   wrong height also drop it. An unknown first id must be queued at
+   `start_height`. The size cap runs before `reserve()`.
    - **It does not check a known first id's height against `start_height`.**
      Code that trusts `start_height` must check it again.
 4. **`Blockchain::prevalidate_block_hashes`** compares the ids with the
@@ -523,7 +530,8 @@ order.
      later.
    - Supplement transactions enter as `relay_method::block`, even when no
      reorg follows. The policy checks in flow 2, step 9 do not run for them.
-   - `check_tx_inputs` does not run here. It runs when the chain switches.
+   - `add_tx` runs `check_tx_inputs` on them, but accepts a failure. Inputs
+     must pass when the chain switches.
    - A checkpointed block in the alternative chain forces the switch at any
      difficulty.
 9. **`switch_to_alternative_blockchain`** pops blocks to the fork point, then
@@ -543,7 +551,8 @@ order.
   `alt_blocks` table, which `core::init` empties unless `--keep-alt-blocks`.
 - **The daemon has no maximum reorg depth.** Only
   `checkpoints::is_alternative_block_allowed` limits depth, up to the last
-  checkpoint at or below the tip. `m_max_reorg_depth` is a *wallet* setting.
+  checkpoint at or below the chain height (the tip plus one).
+  `m_max_reorg_depth` is a *wallet* setting.
 - **The cumulative-difficulty comparison is strict.** An equal alternative
   chain does not win, and the first seen chain stays.
 - **`rollback_blockchain_switching` does more than its call-site comment
@@ -573,5 +582,6 @@ arrived:
 - `read(void*, count)` refuses to read past the buffer.
 - `read_ae<T>()` refuses a count above `m_count / ps_min_bytes<T>::strict`
   before `reserve()`.
-- `RECURSION_LIMITATION()` stops nesting at 100.
+- `RECURSION_LIMITATION()` stops at 100 nested reader calls, about 33 nested
+  objects.
 - `MAX_RPC_CONTENT_LENGTH` bounds a daemon RPC body.

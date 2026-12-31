@@ -4,7 +4,7 @@ What master and the integration branch hold, and the rules the integration
 must keep. Each section ends with questions to ask of a pull request that
 brings part of it to master.
 
-Checked against master `e76db0053` (2026-12-29). Branch claims name
+Checked against master `a9f6afe1d` (2026-12-30). Branch claims name
 `01a30a80a` (2026-12-12), the tip of `fcmp++-stage` in
 `seraphis-migration/monero`. "On master" is about master unless it says
 otherwise. Elsewhere, headings and paragraphs carry **(branch)** or
@@ -94,9 +94,10 @@ maps it to `CarrotOutputPairV1`, a type that skips torsion clearing
 `src/fcmp_pp/fcmp_pp_rust` is a static library in every node and wallet.
 
 - **monero-oxide** crates (`helioselene`, `ec-divisors`,
-  `generalized-bulletproofs`, `full-chain-membership-proofs` and
-  `monero-fcmp-plus-plus`) share one git `rev`. Master pins `77788c36`. The
-  branch pins `31c26d96e`.
+  `generalized-bulletproofs`, `full-chain-membership-proofs`,
+  `monero-fcmp-plus-plus` and `monero-fcmp-plus-plus-generators`) share one
+  git `rev`. Master pins `77788c36`. The branch pins `31c26d96e` and adds
+  `monero-ed25519`.
 - **crates.io** supplies `rand_core`, `multiexp`, `ciphersuite` and
   `dalek-ff-group`.
 - **`crypto-bigint`** is patched to a branch of a personal fork. Only
@@ -142,7 +143,7 @@ to 18. Other v17 rules ride the same fork: `HF_VERSION_REJECT_UNLOCK_TIME`,
 `HF_VERSION_REJECT_LARGE_EXTRA`, `HF_VERSION_REJECT_MANY_MINER_OUTPUTS`,
 `HF_VERSION_POW_COMMITMENT` and others. The mainnet v17 and v18 rows in
 `src/hardforks/hardforks.cpp` are marked "Mock values for tests" and sit one
-block after v16. Testnet and stagenet have no v17 row.
+and two blocks after v16. Testnet and stagenet have no v17 row.
 
 **Two forks (branch).** v17 is a transition. v18 is FCMP++ only.
 
@@ -218,8 +219,8 @@ block, or the chain splits.
 ### When an output enters (branch)
 
 - `cryptonote::handle_fcmp_tree` (`blockchain.cpp`) runs after each block, in
-  `handle_block_to_main_chain`. On master the function of that name is a
-  `BlockchainDB` method inside `add_block`.
+  `handle_block_to_main_chain` and in `blockchain_import.cpp`. On master the
+  function of that name is a `BlockchainDB` method inside `add_block`.
 - **The tree runs ahead of the chain.** The default last locked block of block
   `n` is `n + 9`. Header `n + 1` carries the root that spends outputs whose
   last locked block is `n + 9`. An apparent off-by-nine here is intended.
@@ -359,7 +360,7 @@ revision merged on 2026-12-02 (`4ab4373`) changes the transcripts:
 
 | | 2026-09-21 text and branch | Revised text |
 |---|---|---|
-| Special enotes, special Janus anchor | external self-sends in 2-output transactions | withdrawn, for sender privacy |
+| Special enotes, special Janus anchor | external self-sends: in 2-output transactions (text), at any output count (branch) | withdrawn, for sender privacy |
 | `enote_type` | input to `k_a` | input to `s_sr^ctx` |
 | Anchor mask `m_anchor` | from `s_sr^ctx` | from `s_sr` and the input context |
 | Internal enotes, legacy key hierarchy | none | keyed by `k_v` |
@@ -380,9 +381,9 @@ and receiver derive different keys and the wallet misses the enote.
 - `carrot::is_carrot_transaction_v1` looks at the first output only. That is
   enough because consensus makes all outputs share one type.
 - Every derivation is Blake2b over a fixed transcript with a separator from
-  `carrot_core/config.h`. All but one are keyed by a secret. The exception is
-  `d_e` (`make_carrot_enote_ephemeral_privkey`), whose secret, the anchor, is
-  in the transcript.
+  `carrot_core/config.h`. For enotes and accounts, all but one are keyed by a
+  secret. The exception is `d_e` (`make_carrot_enote_ephemeral_privkey`),
+  whose secret, the anchor, is in the transcript.
 - **Short outputs are not truncations.** `derive_bytes_3`, `_8` and `_16` set
   the Blake2b digest length, which changes the hash. The spec writes `[:3]`
   and `[:16]`. A second implementation that truncates a 32-byte digest finds
@@ -485,10 +486,12 @@ take tree data from the daemon instead of building it:
 
 In `wallet/tx_builder.cpp`, `reference_block` is the wallet tree's tip
 (`n_synced_blocks() - 1`). The wallet runs `ver_non_input_consensus` and
-checks each SA/L proof before returning. Re-randomization and SA/L proving
-draw from `OsRng`. Hot/cold signing instead derives the re-randomization
-scalars from a shared seed (`wallet/hot_cold.cpp`), so both sides must derive
-the same bytes.
+checks each SA/L proof before returning. Re-randomization scalars come from
+`crypto::random32_unbiased` in C++ (`make_balanced_rerandomized_output_set`),
+except the last input's `r_c`, which is set so the transaction balances. SA/L
+and membership proving draw from `OsRng`. Hot/cold signing instead derives the
+re-randomization scalars from a shared seed (`wallet/hot_cold.cpp`), so both
+sides must derive the same bytes.
 
 ### What a malicious daemon can still do (branch)
 

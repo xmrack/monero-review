@@ -6,7 +6,7 @@ What the proofs assume of the code, what each audit found and where the code
 stands, and which apparent bugs the record already answers (§4). What is live,
 staged or branch-only is in `subsystems-fcmp-carrot.md`, "On master".
 
-Checked against master `e76db0053` (2026-12-29). Branch claims name
+Checked against master `a9f6afe1d` (2026-12-30). Branch claims name
 `01a30a80a` (2026-12-12). Each code claim carries the tag of its tree:
 
 - **(master)** and **(branch)** are those two commits.
@@ -54,9 +54,10 @@ Two more assumptions sit outside the proof code:
   identity and torsion. `SpendAuthAndLinkability::verify` (oxide) does not
   test `L` for identity, so the C++ check is the only one.
 - **`G, H, T, U, V`, the GBP generators and the hash-init points have no known
-  relation.** Nothing enforces this in code. A diff that changes one must show
-  its derivation: `monero-oxide/ringct/fcmp++/generators/src/lib.rs` (oxide)
-  and `src/crypto/generators.cpp` (master, branch).
+  relation.** Release builds do not check it; debug builds re-derive the five
+  (`generators.cpp`). A diff that changes one must show its derivation:
+  `monero-oxide/ringct/fcmp++/generators/src/lib.rs` (oxide) and
+  `src/crypto/generators.cpp` (master, branch).
 
 **No proof establishes these.** A report that only points out the gap is not a
 code finding. A PR that relies on one needs its own argument:
@@ -131,7 +132,9 @@ The gadget proves `P = Σ s_i·(2^i·G)` with a committed divisor witness.
   unguarded. The prover panics in that case, with negligible probability.
 - **The verifier recomputes `α` and `β`** from challenge points bound in the
   transcript. They are part of the relation (zkSecurity 2026).
-- **Each gadget needs its own challenge series** (FCMP++ spec §4.4).
+- **A discrete-log challenge must be sampled after every commitment it
+  checks.** The circuit shares one such challenge among several claims on the
+  same curve (`dlog.rs` says it is reusable). That sharing is not a finding.
 
 No machine-checked proof covers the deployed non-interactive gadget.
 
@@ -154,8 +157,9 @@ prevent that, and both sides must keep them:
   nominated pair's twist "a rather serious security risk", and the deployed
   pair replaced it. `from_bytes` in `crypto/helioselene/src/point.rs` (oxide)
   rejects an off-curve x.
-- **The formulas are not complete.** The identity, doubling and adding an
-  inverse need explicit handling (Veridise 2025).
+- **Not every formula is complete.** `Add` in helioselene uses a complete one
+  (`add-2015-rcb-3`). `double()` does not cover the identity and selects it
+  explicitly. The circuit's `incomplete_add_*` gadgets are incomplete.
 - **Formal verification does not cover everything.** Veridise's Dafny work
   marks the five point routines, `from_bytes` and `to_bytes` among them, as
   not verified. It verifies a Dafny translation at an older commit, not the
@@ -195,12 +199,14 @@ Function Analysis observations that still shape a review:
   and as `ec_scalar` in `fcmp_pp_crypto.h`. Master has neither.
 - **The identity check after torsion clearing is not redundant.** The Function
   Analysis (§6.4.2) saw an earlier version with a `mul8_is_identity` check
-  before it and called the later one redundant. That pre-check is gone.
+  before it and called the later one redundant. That pre-check is gone, except
+  in the branch's `get_valid_torsion_cleared_point_fast_vartime`.
 
 **A PR here is risky if it:**
 
 - deletes the `EC_I` comparison in `get_valid_torsion_cleared_point_vartime`.
-  It is the only rejection of small-order points;
+  `rct::verPointsForTorsion` has no other identity check. The leaf path
+  repeats it in `output_to_tuple` and `point_to_ed_derivatives`;
 - passes chosen data to `fe_batch_invert` and ignores its return value;
 - derives `I` from the torsion-cleared `O`. Clearing maps distinct keys to one
   point, so `I` must come from the original key (Function Analysis §10.2);
@@ -280,8 +286,11 @@ formalized the relation. The oxide README adds that Cypher Stack later
 believed its own SLVer Bullet equations equivalent to Veridise's. Do not
 report the 2025 points again without a new argument.
 
-`ec-divisors`, which builds the witness, is prover-only and unaudited. A bug
-there costs the prover a proof or privacy, not soundness.
+`ec-divisors` is unaudited. Building a divisor (`scalar_mul_divisor`, `Poly`)
+is prover-only, so a bug there costs a proof or privacy, not soundness. The
+`DivisorCurve` methods `to_xy`, `a` and `b` are not: the verifier uses all
+three, and the generator tables and tree hashing use `to_xy`. A bug there is a
+consensus bug.
 
 **A PR here is risky if it:**
 

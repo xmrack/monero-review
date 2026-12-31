@@ -4,7 +4,7 @@ The structural facts that prevent a category error: which binary carries the
 code, which parser reads the bytes, whose code it is, and whether a node's
 verdict depends on it.
 
-Checked against master `e76db0053` (2026-12-29).
+Checked against master `a9f6afe1d` (2026-12-30).
 
 ## What ships
 
@@ -77,14 +77,15 @@ and their bounds.
 
 - **Submodules**: `rapidjson`, `randomx`, `supercop`, `gtest`, `mx25519`,
   `polyseed`, `utf8proc`. The PR diff shows only a commit ID for these.
-- **In-tree copies with Monero-local changes**: `db_drivers/liblmdb` and
-  `easylogging++`. Comparing them with upstream misses local fixes; read
-  `git log -- external/<dir>`.
+- **In-tree copies with Monero-local changes**: `db_drivers/liblmdb`,
+  `easylogging++` and `linenoise`. Comparing them with upstream misses local
+  fixes; read `git log -- external/<dir>`.
 - **`external/boost/archive/` is a parser of local files.**
   `#include <boost/archive/portable_binary_iarchive.hpp>` looks like system
   Boost but resolves here. It reads the peer list and old wallet caches.
 - **`polyseed` and `utf8proc` enter through `src/mnemonics/` only**, so they
-  see seed words and passphrases, not network input.
+  see seed words and passphrases. Those can arrive over `monero-wallet-rpc`,
+  but never from a peer or a daemon.
 - **`mx25519` is a dependency of `cncrypto`**, so every binary links it.
   `subsystems-crypto.md` says who calls it.
 
@@ -101,9 +102,11 @@ even when the diff looks like arithmetic.
   `panic = "abort"` and `overflow-checks = true`. A remotely reachable panic
   is a denial of service, not a caught error.
 - **`fcmp++.h` is written by hand.** Size and alignment assertions on both
-  sides cover the structs passed by value. CMake compiles
-  `ffi_api_c_compat.c` to prove the header is valid C. Nothing compares the
-  function signatures with `lib.rs`, so compare them yourself.
+  sides cover the scalars, points, `OutputTuple` and the two scalar slices,
+  but not `ObjectSlice` or `FcmpPpVerifyInputSliceUnsafe`, which also pass by
+  value. CMake compiles `ffi_api_c_compat.c` to prove the header is valid C.
+  Nothing compares the function signatures with `lib.rs`, so compare them
+  yourself.
 
 **FCMP++ is linked but not live.** No consensus check on master calls it and
 no `HF_VERSION_*` names it. `blockchain_db` grows the curve tree only with

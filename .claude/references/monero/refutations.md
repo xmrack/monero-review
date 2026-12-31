@@ -8,7 +8,7 @@ Name the guard you checked and why it does or does not hold on the head under
 review. A refutation is not a standing fact: a pull request can remove the
 guard or add the path it says does not exist.
 
-Checked against master `e76db0053` (2026-12-29). Branch claims name
+Checked against master `a9f6afe1d` (2026-12-30). Branch claims name
 `01a30a80a` (2026-12-12).
 
 ## The serializer already bounds it
@@ -66,10 +66,11 @@ Trace the field through all three.
 
 **Still real when:**
 
-- The caller skips the first two.
-  `src/multisig/multisig_tx_builder_ringct.cpp` and
-  `src/device_trezor/trezor/protocol.cpp` build the proof struct themselves,
-  so only the verifier's own pass protects them.
+- The caller skips a step. `src/multisig/multisig_tx_builder_ringct.cpp` and
+  `src/device_trezor/trezor/protocol.cpp` rebuild `V` themselves and skip
+  `expand_transaction_1`. Trezor's proof also skips the capacity check in
+  `serialize_rctsig_prunable`. In both, only the verifier's own pass checks
+  the proof size against the rebuilt `V`.
 - The path relies on `expand_transaction_1` for a coinbase, a v1 transaction
   or `RCTTypeNull`. It returns true for those before any proof check. With
   `base_only` it skips the proof checks for every type.
@@ -150,9 +151,9 @@ and the exposed callers catch:
   input length, up to 100 million states. It also grows with the square of the
   pattern size, which a wallet RPC client chooses. Argue CPU cost per request,
   not a hang.
-- The caller has no `try`. The wallet's HTTP client matches the daemon's
-  headers (`contrib/epee/include/net/http_client.h`) and lets the throw reach
-  the `wallet2` caller.
+- The caller has no `try`. The wallet's HTTP client has one: `handle_reciev`
+  in `contrib/epee/include/net/http_client.h` catches the throw, resets the
+  stream and returns false, so only that call fails.
 - The pattern is `std::regex`, which has no such limit. `rpc_version_str.cpp`
   uses it, today only for the daemon console.
 
@@ -404,9 +405,10 @@ wallet believes something wrong for a while" is not an impact by itself.
 reorg could pair it with another output. `update_multisig_rescan_info` checks
 only the number of key-image components. For M < N that catches a wrong
 output: signers share keys, and their copies of a component no longer match.
-For N-of-N no key is shared, so the check passes and only the resync above
-removes the wrong key image. `m_multisig_rescan_info` is cleared at the end of
-a successful `refresh`, so it outlives a throw.
+For N-of-N no key is shared, so the check passes. The wrong key image stays
+until a resync detaches that transfer or a new `import_multisig` overwrites
+it. `m_multisig_rescan_info` is cleared at the end of a successful `refresh`,
+so it outlives a throw.
 
 ## Every key-image import with `check_spent` needs a trusted daemon
 
