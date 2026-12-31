@@ -461,6 +461,12 @@ confirmation before the change.
 - `wallet_rpc_server.cpp` refuses only when the wallet is already multisig.
   `prepare_multisig` and `make_multisig` therefore pass it on a new wallet.
 
+`wallet_rpc_server::on_get_multisig_key_exchange_booster` never uses the
+macro, unlike `on_exchange_multisig_keys`. With the setting off it still runs,
+both on a new wallet and on a multisig wallet in the middle of key exchange.
+Check with
+`grep -n CHECK_MULTISIG_ENABLED src/wallet/wallet_rpc_server.cpp`.
+
 The Wallet API never checks the setting.
 
 **Comes back if a PR** adds a multisig entry point without the macro, or turns

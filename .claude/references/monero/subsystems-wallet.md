@@ -58,6 +58,15 @@ nothing. That work lives off master.
   passwords.
 - **Saving to a new path is not atomic at all.** `store_to` removes the old
   keys file before it writes the new cache, and writes that cache in place.
+- **On POSIX the keys-file lock belongs to the process, not to the
+  `wallet2`.** `tools::file_locker` takes it with `fcntl(F_SETLK)`
+  (`flock_exnb` in `src/common/util.cpp`). A second `wallet2` in the same
+  process can therefore take it too, and closing any descriptor on that inode,
+  as `file_locker::~file_locker` does, releases it. Wallet-rpc loses the lock
+  this way when `open_wallet` reopens the wallet it already has open
+  (`on_open_wallet`, then `set_wallet`). On Windows `file_locker::file_locker`
+  opens the file with no sharing, so a second open in the same process fails.
+  The wallet side is `wallet2::load`, `lock_keys_file` and `unlock_keys_file`.
 - **The cache is written only by the native serializer.** The Boost code loads
   old caches (`WALLET2_BASIC_LOAD_ONLY` in
   `src/wallet/wallet2_basic/wallet2_boost_serialization.h` enforces it). A new
