@@ -459,8 +459,16 @@ What the daemon learns, and from which call:
   post-mortem rates it HIGH with an untrusted daemon. The function is now
   deprecated and `m_ring_history_saved` defaults to true.
 - **`scan_tx`** sends the ids the user typed, and the CLI warns first. With an
-  untrusted daemon it throws rather than re-request other wallet transactions
-  (`wont_reprocess_recent_txs_via_untrusted_daemon`).
+  untrusted daemon it is meant to throw rather than re-request other wallet
+  transactions (`wont_reprocess_recent_txs_via_untrusted_daemon`). **The guard
+  assumes `m_transfers` is in height order.** It tests each transfer's height
+  (`has_nonrequested_tx_at_height_or_above_requested`), but
+  `wallet2::detach_blockchain` erases every transfer after the first match
+  (the `find_if`, then the erase to `m_transfers.end()`). Out of order,
+  `scan_tx` still re-requests transactions the user did not name.
+  `wallet2::process_new_transaction` creates that order when a larger output
+  replaces a smaller one with the same key (its "replacing with new output"
+  branch). All of this is in `src/wallet/wallet2.cpp`.
 - **What it can make distinctive.** A skewed output distribution shapes this
   wallet's rings. `get_base_fee` and `adjust_priority` use the daemon's fee
   estimate and backlog, so lies can give the wallet a fee nobody else pays.
