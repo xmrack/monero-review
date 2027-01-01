@@ -191,7 +191,14 @@ builders. That text is already filtered, but includes the request field.
 ### Traps
 
 - **`wallet2::encrypt_keys(key)` leaves the view key in plaintext.** It
-  encrypts everything, then calls `decrypt_viewkey`.
+  encrypts everything, then calls `decrypt_viewkey`, so the view key is
+  ciphertext in memory in between. Each step derives its key stream with a
+  CryptoNight hash (`derive_key` and `xor_with_key_stream`, used by
+  `account_keys::encrypt_viewkey` in `src/cryptonote_basic/account.cpp`), so
+  the gap lasts as long as one hash. `wallet2::decrypt_keys` has the same gap.
+  A thread that scans during it (the `gender` lambda in
+  `process_parsed_blocks`) gets wrong derivations without an error, so callers
+  must exclude the refresh.
 - **Only the CLI encrypts its keys in memory.** `setup_keys` requires
   `AskPasswordToDecrypt`, not `m_unattended` and not `m_watch_only`.
   Wallet-rpc and `WalletImpl` pass `unattended` as true.
