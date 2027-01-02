@@ -239,6 +239,21 @@ A pinned fingerprint or a CA file authenticates the node only when SSL support
 is `enabled`. Giving one on the wallet's command line sets that, unless
 `--daemon-ssl` is given too.
 
+**Only some front ends refuse weak verification.** List the checks with
+`git grep -n has_strong_verification -- src contrib`.
+
+- *Refused:* a proxy, or SSL support set to `enabled`, without strong
+  verification, unless any certificate is explicitly allowed. The check is
+  `verification_required` in `make_basic` (`src/wallet/wallet2.cpp`), for the
+  wallet startup options, and in `wallet_rpc_server::on_set_daemon`.
+- *Strong* means a user CA, a pinned fingerprint or a `.onion` or `.i2p` host.
+  System CAs do not count (`ssl_options_t::has_strong_verification`,
+  `contrib/epee/src/net_ssl.cpp`).
+- *Not checked:* `WalletImpl::doInit` (`src/wallet/api/wallet.cpp`) and
+  simplewallet's interactive `set_daemon` command
+  (`simple_wallet::set_daemon`). Through `src/wallet/api/`, a proxied clearnet
+  daemon can stay on `autodetect`.
+
 **`--trusted-daemon` is about privacy and correctness, not parsing.** The
 wallet assumes it for `localhost`, `*.localhost` and loopback literals
 (`tools::is_local_address`). It unlocks:
